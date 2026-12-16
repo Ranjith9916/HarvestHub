@@ -39,11 +39,11 @@ app.use(
   })
 );
 
-const isTestEnv = process.env.NODE_ENV === 'test';
+const isProd = process.env.NODE_ENV === 'production';
 
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isTestEnv ? 5000 : 300,
+  max: isProd ? 300 : 5000,
   standardHeaders: true,
   legacyHeaders: false,
   message: { ok: false, message: 'Too many requests. Please try again shortly.' },
@@ -51,7 +51,7 @@ const apiLimiter = rateLimit({
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: isTestEnv ? 1000 : 40,
+  max: isProd ? 40 : 1000,
   standardHeaders: true,
   legacyHeaders: false,
   message: { ok: false, message: 'Too many authentication attempts. Please try again later.' },

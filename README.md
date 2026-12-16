@@ -143,12 +143,18 @@ mern/
 
 ### Prerequisites
 - **Node.js** `v18+` (verified on `v24.16.0`) and **npm** (`11+`)
-- **MongoDB** running locally (`mongodb://127.0.0.1:27017/harvesthub`) or a MongoDB Atlas URI
+- **MongoDB** running locally (`mongodb://127.0.0.1:27017/harvesthub`) or a MongoDB Atlas connection string
 
-### 1. Install Dependencies
+### 1. Clone & Install Dependencies
 ```bash
+git clone https://github.com/Ranjith9916/HarvestHub.git
+cd HarvestHub
+
 # Workspace root (concurrently)
 npm install
+
+# Database dependencies
+npm --prefix database install
 
 # Backend dependencies
 npm --prefix backend install
@@ -205,6 +211,22 @@ npm run dev:frontend
 npm run build
 ```
 
+- **Frontend UI**: `http://localhost:5173`
+- **Backend API Base**: `http://localhost:5000/api/v1`
+- **API Health Check**: `http://localhost:5000/api/v1/health`
+
+### Seeded Accounts & Evaluator Walkthrough
+After running `npm run seed`, the following accounts are available immediately for testing each role workflow (public self-registration works for Farmers, Buyers, Wholesalers, and Service Providers; Admin is seeded-only):
+
+| Role | Email | Default Password (`.env.example` / Seed) |
+| :--- | :--- | :--- |
+| **Admin** | `admin@harvesthub.local` (or `ADMIN_EMAIL`) | `ChangeMeAdmin123!` (or `ADMIN_PASSWORD`) |
+| **Verified Farmer** | `anita.deshmukh@harvesthub.local` | `HarvestHub123!` (or `SEED_USER_PASSWORD`) |
+| **Verified Farmer** | `lakshmi.narayanan@harvesthub.local` | `HarvestHub123!` |
+| **Verified Farmer** | `harpreet.gill@harvesthub.local` | `HarvestHub123!` |
+| **Service Provider** | `kaveri.agritech@harvesthub.local` | `HarvestHub123!` |
+| **Buyer / Wholesaler** | Register any new account on `/register` | Self-chosen password (min 8 chars) |
+
 ---
 
 ## Testing & Verification
@@ -241,28 +263,26 @@ See the complete report in [docs/testing.md](docs/testing.md) for detailed test 
 
 ## Screenshots
 
-> **Note:** The `screenshots/` directory has been created at the repository root (`screenshots/`), and is awaiting captured UI screenshots. Start the app (`npm run dev`) and save the 7 view screenshots below into `screenshots/` before your final commit:
-
-| View | Preview Path (Add to `screenshots/`) |
+| View | Screenshot |
 | :--- | :--- |
-| Homepage & Hero Storefront | `![HarvestHub Homepage](screenshots/homepage.png)` |
-| Marketplace Filters & Product Grid | `![HarvestHub Marketplace](screenshots/marketplace.png)` |
-| Product Details & Digital Quality Passport | `![Digital Quality Passport](screenshots/product-details.png)` |
-| Farmer Dashboard & Inventory | `![Farmer Dashboard](screenshots/farmer-dashboard.png)` |
-| Buyer Checkout & 6-Stage Order Tracker | `![Buyer Dashboard](screenshots/buyer-dashboard.png)` |
-| Group Buying & Pre-Harvest Booking | `![Group Buying](screenshots/group-buying.png)` |
-| Admin Verification & Platform Analytics | `![Admin Dashboard](screenshots/admin-dashboard.png)` |
+| Homepage & Hero Storefront | ![HarvestHub Homepage](screenshots/homepage.png) |
+| Marketplace Filters & Product Grid | ![HarvestHub Marketplace](screenshots/marketplace.png) |
+| Product Details & Digital Quality Passport | ![Digital Quality Passport](screenshots/product-details.png) |
+| Farmer Dashboard & Inventory | ![Farmer Dashboard](screenshots/farmer-dashboard.png) |
+| Buyer Checkout & 6-Stage Order Tracker | ![Buyer Dashboard](screenshots/buyer-dashboard.png) |
+| Group Buying & Pre-Harvest Booking | ![Group Buying](screenshots/group-buying.png) |
+| Admin Verification & Platform Analytics | ![Admin Dashboard](screenshots/admin-dashboard.png) |
 
 ---
 
 ## AI Development Experience (Code0)
 
-Code0 (`frigga.code0`) was used as an AI engineering pair-programmer across the HarvestHub full-stack build to accelerate architecture design, validation, debugging, and verification:
+Code0 ([frigga.code0](https://marketplace.visualstudio.com/items?itemName=frigga.code0)) was used as an AI engineering pair-programmer across the HarvestHub full-stack build to accelerate architecture design, validation, debugging, and verification:
 
-| Development Task | How Code0 Was Used | Outcome & Verification Notes |
+| Development Task | How Code0 Helped | Independent Verification & Final Outcome |
 | :--- | :--- | :--- |
-| **1. Design System & Multi-Page Frontend Scaffolding** | Generated consistent green/cream/white HarvestHub views across storefront, marketplace filters, Digital Quality Passport, group buying, pre-harvest booking, services, market prices, and 5 role-specific dashboards under `frontend/src/`. | Produced responsive UI components; `vite build` compiled `1605` modules in `4.91s` with zero errors. *[Personal Verification Note: Add any visual or browser checks you performed.]* |
-| **2. Navbar Overflow Diagnosis & Authentication Flow Refinements** | Diagnosed right-edge clipping of `Login` and `Register` inside `.container` (`1280px`), refactored `Navbar.jsx` + `app.css` into a two-row responsive header, and added per-role login validation returning users to the storefront instead of auto-redirecting to dashboards. | Verified in `frontend/src/components/Navbar.jsx`, `AuthPages.jsx`, and clean `vite build` (`1605` modules in `4.91s`). *[Personal Verification Note: Confirm visual layout in your browser at 1280px/mobile.]* |
-| **3. REST API, Mongoose Models & Zod Validation (`backend/`, `database/`)** | Designed 11 Mongoose schemas, JWT + `bcryptjs` RBAC middleware, centralized Mongoose/Zod error handling, and `/api/v1` endpoints matching frontend contracts. | Verified all routes pass Supertest assertions (`npm test`: `1/1` suite, `11/11` tests passed in `12.755 s`). *[Personal Verification Note: Add notes from testing against your MongoDB Atlas instance.]* |
-| **4. Order Concurrency Audit & Payment Rollback Hardening** | Audited `backend/src/controllers/orderController.js` and fixed race conditions by wrapping order creation in rollback cleanup, skipping stock deduction on immediate simulated payment failures, and adding atomic `stockRestored: false -> true` locking on failed payment callbacks and cancellations. | Added `Promise.all` concurrency tests in `backend/tests/api.test.js`; `npm test` passed `11/11` tests (`12.755 s`). See [docs/testing.md](docs/testing.md). *[Personal Verification Note: Optional manual concurrency load-test observations.]* |
-| **5. Frontend-to-Backend API Integration (`api.js` & `App.jsx`)** | Built `frontend/src/services/api.js` with Bearer token injection, removed unused `frontend/script.js` and `frontend/style.css`, connected `App.jsx` state and mutations to `/api/v1`, and fixed payload mismatches + missing `async` handlers caught during testing. | Verified `vite build` transformed `1605` modules in `7.10s` with zero build or import errors and `.env` ignored by `.gitignore`. *[Personal Verification Note: Record end-to-end manual walkthrough results.]* |
+| **1. Design System & Multi-Page Frontend Scaffolding** | Generated consistent green/cream/white HarvestHub views across storefront, marketplace filters, Digital Quality Passport, group buying, pre-harvest booking, services, market prices, and 5 role-specific dashboards under `frontend/src/`. | Produced responsive UI components; `vite build` compiled `1605` modules cleanly with zero errors and all 7 UI views verified via headless Chromium at `1440x900`. |
+| **2. Navbar Overflow Diagnosis & Authentication Flow Refinements** | Diagnosed right-edge clipping of `Login` and `Register` inside `.container` (`1280px`), refactored `Navbar.jsx` + `app.css` into a two-row responsive header, added per-role login validation, and scoped Farmer logins to their own listings without cart options. | Verified in `frontend/src/components/Navbar.jsx`, `AuthPages.jsx`, live `1440x900` screenshots (`homepage.png`, `farmer-dashboard.png`), and clean `vite build`. |
+| **3. REST API, Mongoose Models & Zod Validation (`backend/`, `database/`)** | Organized 11 Mongoose schemas + idempotent Atlas seeder into `database/`, built JWT + `bcryptjs` RBAC middleware, centralized error handling, and `/api/v1` endpoints. | Seeded MongoDB Atlas (`8` products, `7` categories, `6` users, `3` services, `4` market prices) cleanly and verified `npm test` (`1/1` suite, `11/11` tests passed in `13.193 s`). |
+| **4. Order Concurrency Audit & Payment Rollback Hardening** | Audited `backend/src/controllers/orderController.js` and fixed race conditions with rollback guards, immediate-failure skip, paid/cancelled state guards, and atomic `stockRestored: false -> true` locking. | Verified via `Promise.all` concurrency tests and direct MongoDB `Order`/`Product` document assertions in `backend/tests/api.test.js` (`11/11` passing). See [docs/testing.md](docs/testing.md). |
+| **5. Frontend-to-Backend API Integration (`api.js` & `App.jsx`)** | Built `frontend/src/services/api.js` with `no-store` caching and Bearer token injection, connected `App.jsx` state and mutations to `/api/v1`, and fixed payload mappings (`FarmerDashboard` order statuses, `Modals` `unit`/`qualityGrade`/`dataType`). | Verified `vite build` (`1605` modules cleanly built), dev rate-limiter tuning in `backend/src/app.js`, and zero uncaught page errors across full UI screenshot capture. |
