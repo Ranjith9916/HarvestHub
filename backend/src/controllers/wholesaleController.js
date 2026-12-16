@@ -1,5 +1,5 @@
-const WholesaleRequest = require('../models/WholesaleRequest');
-const { Product } = require('../models/Product');
+const WholesaleRequest = require('../../../database/models/WholesaleRequest');
+const { Product } = require('../../../database/models/Product');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 

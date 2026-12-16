@@ -111,9 +111,19 @@ export default function FarmerDashboard({
     const totalProducts = products.length;
     const activeListings = products.filter((p) => p.status !== 'paused').length;
     const totalOrders = orders.length;
-    const pendingOrders = orders.filter((o) => o.deliveryStatus === 'Pending').length;
+    const pendingOrders = orders.filter((o) =>
+      ['Pending', 'Order Placed', 'Payment Confirmed'].includes(o.deliveryStatus)
+    ).length;
     const totalEarnings = orders
-      .filter((o) => o.deliveryStatus !== 'Rejected' && (o.paymentStatus === 'Paid' || o.deliveryStatus === 'Delivered' || o.deliveryStatus === 'Accepted'))
+      .filter(
+        (o) =>
+          !['Rejected', 'Cancelled'].includes(o.deliveryStatus) &&
+          (o.paymentStatus === 'Paid' ||
+            o.paymentStatus === 'Demo Paid' ||
+            o.deliveryStatus === 'Delivered' ||
+            o.deliveryStatus === 'Farmer Processing' ||
+            o.deliveryStatus === 'Accepted')
+      )
       .reduce((sum, o) => sum + Number(o.totalAmount || 0), 0);
     const availableStock = products.reduce((sum, p) => sum + Number(p.availableQty || 0), 0);
     return {
@@ -167,7 +177,7 @@ export default function FarmerDashboard({
     });
   };
 
-  const handlePublishProduct = (e) => {
+  const handlePublishProduct = async (e) => {
     e.preventDefault();
     setProdError('');
     setProdSuccess('');
@@ -188,7 +198,7 @@ export default function FarmerDashboard({
         ? prodForm.images
         : [prodForm.imagePreset];
 
-    onAddProduct({
+    const result = await onAddProduct({
       name: prodForm.name.trim(),
       category: prodForm.category,
       description: prodForm.description.trim(),
@@ -205,6 +215,11 @@ export default function FarmerDashboard({
       farmerVerification: farmerProfile?.verificationStatus || 'Verified Producer',
       isOrganic: prodForm.category === 'Organic Produce',
     });
+
+    if (result?.ok === false) {
+      setProdError(result.error || 'Failed to publish product.');
+      return;
+    }
 
     setProdSuccess(`"${prodForm.name.trim()}" published to the marketplace.`);
     setProdForm((prev) => ({
@@ -1122,23 +1137,23 @@ export default function FarmerDashboard({
                             ₹{Number(ord.totalAmount).toLocaleString('en-IN')}
                           </td>
                           <td>
-                            <span className={`badge ${ord.paymentStatus === 'Paid' ? 'badge-green' : 'badge-gold'}`}>
+                            <span className={`badge ${ord.paymentStatus === 'Paid' || ord.paymentStatus === 'Demo Paid' ? 'badge-green' : 'badge-gold'}`}>
                               {ord.paymentStatus}
                             </span>
                           </td>
                           <td>
-                            <span className={`badge ${ord.deliveryStatus === 'Rejected' ? 'badge-cream' : 'badge-green'}`}>
+                            <span className={`badge ${['Rejected', 'Cancelled'].includes(ord.deliveryStatus) ? 'badge-cream' : 'badge-green'}`}>
                               {ord.deliveryStatus}
                             </span>
                           </td>
                           <td>
                             <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                              {ord.deliveryStatus === 'Pending' && (
+                              {['Pending', 'Order Placed', 'Payment Confirmed'].includes(ord.deliveryStatus) && (
                                 <>
                                   <button
                                     type="button"
                                     className="btn btn-primary btn-sm"
-                                    onClick={() => onUpdateOrderStatus(ord.id, 'Accepted', 'Paid')}
+                                    onClick={() => onUpdateOrderStatus(ord.id, 'Farmer Processing', ord.paymentStatus)}
                                   >
                                     <CheckCircle2 size={14} /> Accept
                                   </button>
@@ -1151,7 +1166,7 @@ export default function FarmerDashboard({
                                         message: `Reject order ${ord.id} from ${ord.buyerName}?`,
                                         confirmLabel: 'Reject Order',
                                         destructive: true,
-                                        onConfirm: () => onUpdateOrderStatus(ord.id, 'Rejected', 'Refunded'),
+                                        onConfirm: () => onUpdateOrderStatus(ord.id, 'Cancelled', 'Failed'),
                                       })
                                     }
                                   >
@@ -1159,7 +1174,7 @@ export default function FarmerDashboard({
                                   </button>
                                 </>
                               )}
-                              {ord.deliveryStatus === 'Accepted' && (
+                              {['Accepted', 'Farmer Processing'].includes(ord.deliveryStatus) && (
                                 <button
                                   type="button"
                                   className="btn btn-forest btn-sm"

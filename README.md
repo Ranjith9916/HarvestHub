@@ -59,6 +59,16 @@ mern/
 ├── package.json                     # Workspace scripts (dev, build, seed, test via concurrently)
 ├── .gitignore                       # Ignores node_modules/, .env*, dist/, build/, coverage/
 ├── README.md
+├── docs/
+│   └── testing.md                   # Testing setup, verified matrix, bugs fixed & limitations
+├── screenshots/                     # UI screenshots directory
+├── database/
+│   ├── package.json                 # Database dependencies (mongoose, bcryptjs, dotenv)
+│   ├── config/db.js                 # Mongoose instance, connectDB / disconnectDB helpers
+│   ├── models/                      # User, Product, Harvest, GroupPurchase, Order,
+│   │                                # WholesaleRequest, Service, ServiceBooking, Review,
+│   │                                # Category, MarketPrice
+│   └── seed.js                      # Idempotent Admin, Farmer, Provider, Product & Pool seeder
 ├── frontend/
 │   ├── .env.example                 # VITE_API_URL=http://localhost:5000/api/v1
 │   ├── index.html
@@ -84,21 +94,16 @@ mern/
     └── src/
         ├── app.js                   # Express app, Helmet, CORS, rate limiters, /api/v1 router
         ├── server.js                # HTTP listener + graceful DB shutdown
-        ├── config/db.js             # Mongoose connectDB / disconnectDB helpers
         ├── middleware/
         │   ├── authMiddleware.js    # JWT Bearer protect & authorizeRoles(...)
         │   ├── errorMiddleware.js   # Centralized Zod, Mongoose 11000, CastError, JWT handlers
         │   └── validateMiddleware.js
-        ├── models/                  # User, Product, Harvest, GroupPurchase, Order,
-        │                            # WholesaleRequest, Service, ServiceBooking, Review,
-        │                            # Category, MarketPrice
         ├── validators/              # Zod request validation schemas
         ├── controllers/             # Domain logic & atomic Mongoose inventory/pool updates
         ├── routes/                  # /api/v1 route modules
         └── utils/
             ├── AppError.js
-            ├── asyncHandler.js
-            └── seed.js              # Default Admin, 7 categories & sample market prices seeder
+            └── asyncHandler.js
 ```
 
 ### Client/Server Separation & Data Flow
@@ -181,11 +186,11 @@ ADMIN_PASSWORD=ChangeMeAdmin123!
 VITE_API_URL=http://localhost:5000/api/v1
 ```
 
-### 3. Seed Initial Admin, Categories & Sample Market Prices
+### 3. Seed Initial Admin, Farmers, Categories, Products & Sample Market Prices
 ```bash
 npm run seed
 ```
-This runs `backend/src/utils/seed.js` idempotently to create the default Admin account (`ADMIN_EMAIL` / `ADMIN_PASSWORD`), the 7 HarvestHub produce categories, and 4 labeled `Sample / Illustrative Data` market price records.
+This runs `database/seed.js` idempotently to populate the `Admin` account (`ADMIN_EMAIL` / `ADMIN_PASSWORD`), 3 verified `Farmer` accounts, 1 verified `Agricultural Service Provider`, 7 categories, 8 produce listings, 2 group buying pools, 2 upcoming harvests, 3 agricultural services, 3 product reviews, and 4 labeled `Sample / Illustrative Data` market price records.
 
 ### 4. Run the Application
 ```bash
@@ -210,16 +215,20 @@ Integration tests run with **Jest**, **Supertest**, and an isolated **mongodb-me
 npm test
 ```
 
-### Verified Integration Test Scenarios (`backend/tests/api.test.js` — 9/9 passing)
+See the complete report in [docs/testing.md](docs/testing.md) for detailed test assertions, debugging fixes, and DB state verification.
+
+### Verified Integration Test Scenarios (`backend/tests/api.test.js` — 11/11 passing)
 1. **Health Check**: `GET /api/v1/health` reports service metadata and active Mongoose connection.
-2. **Auth & Role Boundaries**: Registration succeeds with `bcryptjs`-hashed passwords, returns JWT, blocks duplicate email (`409`), rejects public `Admin` registration (`400`/`403`), verifies `GET /api/v1/auth/me`, and enforces `expectedRole` checks on login (`403`).
-3. **RBAC Enforcement**: Returns `403` when a `Consumer/Buyer` attempts `POST /api/v1/products`.
+2. **Auth & Role Boundaries**: Registration succeeds with `bcryptjs`-hashed passwords, returns JWT, blocks duplicate email (`409`), rejects public `Admin` registration (`400`/`403`), rejects wrong password (`401`) and deactivated login (`403`), verifies `GET /api/v1/auth/me`, and enforces `expectedRole` checks (`403`).
+3. **RBAC Enforcement**: Returns `403` when unauthorized roles access Farmer (`POST /products`), Service Provider (`POST /services`), or Admin (`GET /admin/overview`) routes.
 4. **Stock Oversell Rejection**: Rejects orders exceeding `availableQty` with `400` and preserves original stock.
 5. **Concurrent Order Race Condition Protection**: Fires 5 concurrent orders of 5 units against 12 units stock — exactly 2 succeed, 3 reject with `400`, leaving `availableQty: 2`.
 6. **Simulated Payment & Atomic Stock Rollback**: Verifies `paid` deducts stock cleanly, `failed` on creation avoids deducting stock, `failed` transition on pending COD restores stock once, and concurrent duplicate failed payment callbacks cannot double-restore stock.
 7. **Group Buying Capacity**: Rejects joins exceeding remaining pool capacity and transitions the pool to `Funded` at 100%.
-8. **Pre-Harvest Reservations & Error Handling**: Enforces remaining harvest quantity, checks seed idempotency, and returns structured `400`/`401`/`404` responses for invalid ObjectIds, Zod payloads, unauthenticated requests, and missing routes.
+8. **Pre-Harvest Reservations & Error Handling**: Enforces remaining harvest quantity + cancellation rollback, checks seed idempotency, and returns structured `400`/`401`/`404` responses.
 9. **Wholesale, Services & Admin Workflows**: Verifies Admin farmer/provider verification, wholesale quote -> accept -> bulk order status flow, agricultural service booking -> confirmation -> rating aggregation, and admin analytics.
+10. **Product CRUD, Digital Quality Passport & Moderation**: Verifies Digital Quality Passport fields, owner-only `PATCH`/`DELETE` (`403` for non-owners), pause/Flagged hiding from public listings, and user deactivation.
+11. **6-Stage Delivery Progression & Harvest Cancellation**: Verifies order delivery stage tracking updates and inventory restoration upon reservation cancellation.
 
 ### Known Limitations
 - **Simulated Payments Only**: `Demo UPI`, `Demo Card`, and `Cash on Delivery` simulate payment state transitions for assessment purposes and must not be used with real payment credentials.
@@ -232,7 +241,7 @@ npm test
 
 ## Screenshots
 
-> **Note:** A `screenshots/` directory has not yet been committed to this repository. Capture UI screenshots into a `screenshots/` folder at the repository root using the filenames below to populate this gallery (`frontend/public/images/` currently holds the application's product and farm photography assets).
+> **Note:** The `screenshots/` directory has been created at the repository root (`screenshots/`), and is awaiting captured UI screenshots. Start the app (`npm run dev`) and save the 7 view screenshots below into `screenshots/` before your final commit:
 
 | View | Preview Path (Add to `screenshots/`) |
 | :--- | :--- |
@@ -252,8 +261,8 @@ Code0 (`frigga.code0`) was used as an AI engineering pair-programmer across the 
 
 | Development Task | How Code0 Was Used | Outcome & Verification Notes |
 | :--- | :--- | :--- |
-| **1. Design System & Multi-Page Frontend Scaffolding** | Generated consistent green/cream/white HarvestHub views across storefront, marketplace filters, Digital Quality Passport, group buying, pre-harvest booking, services, market prices, and 5 role-specific dashboards under `frontend/src/`. | Produced responsive UI components built cleanly via `npm run build` (`vite build`). *[Personal Verification Note: Add any UI tweaks or browser checks you performed.]* |
-| **2. Navbar Overflow Diagnosis & Authentication Flow Refinements** | Diagnosed right-edge clipping of `Login` and `Register` inside `.container` (`1280px`), refactored `Navbar.jsx` + `app.css` into a two-row responsive header, and added per-role login validation returning users to the storefront instead of auto-redirecting to dashboards. | Verified in `frontend/src/components/Navbar.jsx`, `AuthPages.jsx`, and `npm run build`. *[Personal Verification Note: Confirm visual layout in your browser at 1280px/mobile.]* |
-| **3. REST API, Mongoose Models & Zod Validation (`backend/`)** | Designed 11 Mongoose schemas, JWT + `bcryptjs` RBAC middleware, centralized Mongoose/Zod error handling, and `/api/v1` endpoints matching frontend contracts. | Verified all routes compile and respond with structured HTTP `400`/`401`/`403`/`404`/`409` status codes. *[Personal Verification Note: Add notes from testing against your local MongoDB instance.]* |
-| **4. Order Concurrency Audit & Payment Rollback Hardening** | Audited `backend/src/controllers/orderController.js` and fixed race conditions by wrapping order creation in rollback cleanup, skipping stock deduction on immediate simulated payment failures, and adding atomic `stockRestored: false -> true` locking on failed payment callbacks and cancellations. | Added `Promise.all` concurrency tests in `backend/tests/api.test.js`; `9/9` Jest + Supertest cases passed. *[Personal Verification Note: Optional manual concurrency load-test observations.]* |
-| **5. Frontend-to-Backend API Integration (`api.js` & `App.jsx`)** | Built `frontend/src/services/api.js` with Bearer token injection, removed unused `frontend/script.js` and `frontend/style.css`, connected `App.jsx` state and mutations to `/api/v1`, and fixed missing `async` on `RegisterPage` submit handler caught by `vite build`. | Verified clean production bundle (`vite build`, `1605` modules transformed) and clean workspace status. *[Personal Verification Note: Record end-to-end manual walkthrough results.]* |
+| **1. Design System & Multi-Page Frontend Scaffolding** | Generated consistent green/cream/white HarvestHub views across storefront, marketplace filters, Digital Quality Passport, group buying, pre-harvest booking, services, market prices, and 5 role-specific dashboards under `frontend/src/`. | Produced responsive UI components; `vite build` compiled `1605` modules in `4.91s` with zero errors. *[Personal Verification Note: Add any visual or browser checks you performed.]* |
+| **2. Navbar Overflow Diagnosis & Authentication Flow Refinements** | Diagnosed right-edge clipping of `Login` and `Register` inside `.container` (`1280px`), refactored `Navbar.jsx` + `app.css` into a two-row responsive header, and added per-role login validation returning users to the storefront instead of auto-redirecting to dashboards. | Verified in `frontend/src/components/Navbar.jsx`, `AuthPages.jsx`, and clean `vite build` (`1605` modules in `4.91s`). *[Personal Verification Note: Confirm visual layout in your browser at 1280px/mobile.]* |
+| **3. REST API, Mongoose Models & Zod Validation (`backend/`, `database/`)** | Designed 11 Mongoose schemas, JWT + `bcryptjs` RBAC middleware, centralized Mongoose/Zod error handling, and `/api/v1` endpoints matching frontend contracts. | Verified all routes pass Supertest assertions (`npm test`: `1/1` suite, `11/11` tests passed in `12.755 s`). *[Personal Verification Note: Add notes from testing against your MongoDB Atlas instance.]* |
+| **4. Order Concurrency Audit & Payment Rollback Hardening** | Audited `backend/src/controllers/orderController.js` and fixed race conditions by wrapping order creation in rollback cleanup, skipping stock deduction on immediate simulated payment failures, and adding atomic `stockRestored: false -> true` locking on failed payment callbacks and cancellations. | Added `Promise.all` concurrency tests in `backend/tests/api.test.js`; `npm test` passed `11/11` tests (`12.755 s`). See [docs/testing.md](docs/testing.md). *[Personal Verification Note: Optional manual concurrency load-test observations.]* |
+| **5. Frontend-to-Backend API Integration (`api.js` & `App.jsx`)** | Built `frontend/src/services/api.js` with Bearer token injection, removed unused `frontend/script.js` and `frontend/style.css`, connected `App.jsx` state and mutations to `/api/v1`, and fixed payload mismatches + missing `async` handlers caught during testing. | Verified `vite build` transformed `1605` modules in `7.10s` with zero build or import errors and `.env` ignored by `.gitignore`. *[Personal Verification Note: Record end-to-end manual walkthrough results.]* |

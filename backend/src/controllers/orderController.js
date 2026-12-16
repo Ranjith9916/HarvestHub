@@ -1,11 +1,12 @@
-const { Order } = require('../models/Order');
-const { Product } = require('../models/Product');
+const crypto = require('crypto');
+const { Order } = require('../../../database/models/Order');
+const { Product } = require('../../../database/models/Product');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 
 function generateOrderRef(prefix) {
-  const rand = Math.floor(100000 + Math.random() * 900000);
-  return `${prefix}-${String(Date.now()).slice(-6)}-${rand}`;
+  const token = crypto.randomBytes(3).toString('hex').toUpperCase();
+  return `${prefix}-${String(Date.now()).slice(-6)}-${token}`;
 }
 
 async function restoreOrderStock(items) {
@@ -195,11 +196,14 @@ const simulateOrderPayment = asyncHandler(async (req, res) => {
   const nextMethod = req.body.paymentMethod || order.paymentMethod;
 
   if (req.body.outcome === 'paid') {
-    if (order.stockRestored) {
+    if (order.stockRestored || order.deliveryStatus === 'Cancelled') {
       throw new AppError(
-        'Cannot complete payment on an order whose stock was already restored.',
+        'Cannot complete payment on a cancelled order whose stock was already restored.',
         400
       );
+    }
+    if (order.paymentStatus === 'paid') {
+      throw new AppError('Payment has already been completed for this order.', 400);
     }
     order.paymentMethod = nextMethod;
     order.paymentStatus = 'paid';
@@ -212,6 +216,16 @@ const simulateOrderPayment = asyncHandler(async (req, res) => {
     }
     await order.save();
     return res.json({ ok: true, order });
+  }
+
+  if (
+    order.paymentStatus === 'paid' ||
+    ['Ready for Dispatch', 'Out for Delivery', 'Delivered'].includes(order.deliveryStatus)
+  ) {
+    throw new AppError(
+      'Cannot mark an already paid or dispatched order as payment failed.',
+      400
+    );
   }
 
   // Atomic lock on stockRestored: false so concurrent failed callbacks cannot double-restore stock
@@ -289,6 +303,14 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
   }
 
   const { deliveryStatus, paymentStatus, note } = req.body;
+
+  if (order.deliveryStatus === 'Cancelled' && deliveryStatus !== 'Cancelled') {
+    throw new AppError('Cannot reactivate an order that has already been cancelled.', 400);
+  }
+
+  if (order.deliveryStatus === 'Delivered' && deliveryStatus === 'Cancelled') {
+    throw new AppError('Delivered orders cannot be cancelled.', 400);
+  }
 
   if (deliveryStatus === 'Cancelled') {
     const lockedCancel = await Order.findOneAndUpdate(

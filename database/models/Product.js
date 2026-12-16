@@ -1,7 +1,17 @@
 const mongoose = require('mongoose');
 
-const PRODUCT_UNITS = ['kg', 'quintal', 'ton', 'piece'];
-const QUALITY_GRADES = ['A', 'B', 'C'];
+const PRODUCT_UNITS = ['kg', 'quintal', 'ton', 'tonne', 'piece', 'litre', 'dozen', 'crate'];
+const QUALITY_GRADES = [
+  'A',
+  'B',
+  'C',
+  'Grade A+',
+  'Grade A',
+  'Grade B',
+  'Grade C',
+  'Export Grade',
+  'Certified Organic',
+];
 
 const productSchema = new mongoose.Schema(
   {

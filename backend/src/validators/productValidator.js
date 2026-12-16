@@ -1,5 +1,5 @@
 const { z } = require('zod');
-const { PRODUCT_UNITS, QUALITY_GRADES } = require('../models/Product');
+const { PRODUCT_UNITS, QUALITY_GRADES } = require('../../../database/models/Product');
 
 const createProductSchema = z.object({
   name: z.string().trim().min(2, 'Product name must be at least 2 characters').max(160),
@@ -13,7 +13,7 @@ const createProductSchema = z.object({
   qualityGrade: z.enum(QUALITY_GRADES).default('A'),
   harvestDate: z.string().trim().optional().default(''),
   location: z.string().trim().min(2, 'Location is required'),
-  image: z.string().trim().optional().default('/images/prod-tomatoes.jpg'),
+  image: z.string().trim().optional(),
   images: z.array(z.string().trim()).optional(),
   isOrganic: z.boolean().optional().default(false),
   qualityInfo: z.string().trim().max(1000).optional().default(''),

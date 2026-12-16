@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense, lazy, useCallback } from 'react';
+import React, { useState, useEffect, Suspense, lazy, useCallback, useRef } from 'react';
 import { CheckCircle2, AlertCircle, Loader2, X } from 'lucide-react';
 import { CATEGORIES, FARMER_IMAGE_PRESETS } from './data/marketplaceData';
 import api, { getAuthToken, setAuthToken } from './services/api';
@@ -199,6 +199,8 @@ export default function App() {
   const [marketPrices, setMarketPrices] = useState([]);
   const [users, setUsers] = useState([]);
   const [currentUser, setCurrentUser] = useState(null);
+  const currentUserRoleRef = useRef(null);
+  currentUserRoleRef.current = currentUser?.role || null;
 
   // Cart & UI preferences persist locally across refreshes
   const [cart, setCart] = useState(() => readStorage('hh_cart', []));
@@ -274,9 +276,9 @@ export default function App() {
       const list = (prodRes.value.products || []).map(withId);
       setProducts(list);
 
-      // Populate featured farmers from active listings when logged out
+      // Keep storefront farmer directory synchronized with listed product producers
       setFarmers((prev) => {
-        if (prev.length > 0) return prev;
+        if (currentUserRoleRef.current === 'Admin' && prev.length > 0) return prev;
         const map = new Map();
         list.forEach((p) => {
           const fid = p.farmerId || p.farmerName;
@@ -291,6 +293,11 @@ export default function App() {
               image: FARMER_IMAGE_PRESETS[0].value,
               bio: '',
             });
+          } else {
+            const entry = map.get(fid);
+            if (!entry.mainCrops.includes(p.name)) {
+              entry.mainCrops.push(p.name);
+            }
           }
         });
         return Array.from(map.values());
@@ -414,8 +421,26 @@ export default function App() {
     }
 
     bootstrap();
+
+    // Sync public catalog when user returns to tab or switches windows so newly listed farmer products appear to everyone
+    const handleSyncOnFocus = () => {
+      if (document.visibilityState === 'visible') {
+        loadPublicData();
+      }
+    };
+    window.addEventListener('focus', loadPublicData);
+    document.addEventListener('visibilitychange', handleSyncOnFocus);
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadPublicData();
+      }
+    }, 15000);
+
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', loadPublicData);
+      document.removeEventListener('visibilitychange', handleSyncOnFocus);
+      clearInterval(intervalId);
     };
   }, [loadPublicData, loadAuthenticatedData]);
 
@@ -426,6 +451,7 @@ export default function App() {
     if (pageId === 'group-buying') setSelectedGroupId(null);
     if (pageId === 'pre-harvest') setSelectedHarvestId(null);
     setActivePage(pageId);
+    loadPublicData();
   };
 
   const handleOpenGroupDetails = (groupId) => {
@@ -656,7 +682,8 @@ export default function App() {
       setAuthToken(res.token);
       const signedInUser = normalizeUser(res.user);
       setCurrentUser(signedInUser);
-      await loadAuthenticatedData(signedInUser);
+      if (signedInUser.role === 'Farmer') setIsCartOpen(false);
+      await Promise.all([loadPublicData(), loadAuthenticatedData(signedInUser)]);
       showToast(`Welcome back, ${signedInUser.name}.`);
       return { ok: true, user: signedInUser };
     } catch (err) {
@@ -709,6 +736,7 @@ export default function App() {
     setWholesaleRequests([]);
     setUsers([]);
     setServiceBookings([]);
+    loadPublicData();
     if (
       activePage === 'farmer-dashboard' ||
       activePage === 'buyer-dashboard' ||
@@ -1001,16 +1029,20 @@ export default function App() {
 
   const handleAddProductFromDashboard = async (prodData) => {
     if (!currentUser) {
-      showToast('Please log in as a Farmer to publish a product.', 'error');
-      return;
+      const msg = 'Please log in as a Farmer to publish a product.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
     }
     try {
       const res = await api.products.create(prodData);
       const created = withId(res.product);
       setProducts((prev) => [created, ...prev]);
       showToast(`Published "${created.name}".`);
+      return { ok: true, product: created };
     } catch (err) {
-      showToast(err.message || 'Failed to publish product.', 'error');
+      const msg = err.message || 'Failed to publish product.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
     }
   };
 
@@ -1084,23 +1116,30 @@ export default function App() {
   const handleUpdateOrderStatus = async (id, deliveryStatus, paymentStatus) => {
     const target = orders.find((o) => o.id === id || o.rawId === id);
     const backendId = target?.rawId || id;
+    const statusMap = {
+      Accepted: 'Farmer Processing',
+      Rejected: 'Cancelled',
+    };
+    const mappedDelivery = statusMap[deliveryStatus] || deliveryStatus;
     const mappedPayment =
-      paymentStatus === 'Demo Paid' || paymentStatus === 'Paid'
+      paymentStatus === 'Demo Paid' || paymentStatus === 'Paid' || paymentStatus === 'paid'
         ? 'paid'
-        : paymentStatus === 'Failed'
-          ? 'failed'
-          : paymentStatus;
+        : paymentStatus === 'Cash on Delivery' || paymentStatus === 'pending'
+          ? 'pending'
+          : paymentStatus === 'Failed' || paymentStatus === 'Refunded' || paymentStatus === 'failed'
+            ? 'failed'
+            : undefined;
 
     try {
       const res = await api.orders.updateStatus(backendId, {
-        deliveryStatus,
+        deliveryStatus: mappedDelivery,
         ...(mappedPayment ? { paymentStatus: mappedPayment } : {}),
       });
       const updated = normalizeOrder(res.order);
       setOrders((prev) =>
         prev.map((o) => (o.id === id || o.rawId === backendId ? updated : o))
       );
-      showToast(`Order ${id} marked ${deliveryStatus}.`);
+      showToast(`Order ${id} marked ${mappedDelivery}.`);
     } catch (err) {
       showToast(err.message || 'Failed to update order status.', 'error');
     }
@@ -1148,15 +1187,16 @@ export default function App() {
   const handleActionSubmit = async ({ type, item, defaultMode, form }) => {
     if (type === 'add-product') {
       if (!currentUser) {
-        showToast('Please log in as a Farmer to publish a product.', 'error');
-        return;
+        const msg = 'Please log in as a Farmer to publish a product.';
+        showToast(msg, 'error');
+        return { ok: false, error: msg };
       }
       const gallery =
         form.images && form.images.length > 0
           ? Array.from(new Set([form.image, ...form.images]))
           : [form.image];
 
-      await handleAddProductFromDashboard({
+      return handleAddProductFromDashboard({
         name: form.productName.trim(),
         category: form.category,
         farmerName: form.farmerName.trim(),
@@ -1174,7 +1214,6 @@ export default function App() {
         images: gallery,
         description: form.description.trim(),
       });
-      return;
     }
 
     if (type === 'add-farmer') {
@@ -1243,9 +1282,14 @@ export default function App() {
 
     if (type === 'add-price') {
       if (!currentUser) {
-        showToast('Please log in to publish a market price entry.', 'error');
-        return;
+        const msg = 'Please log in to publish a market price entry.';
+        showToast(msg, 'error');
+        return { ok: false, error: msg };
       }
+      const normalizedDataType =
+        form.dataType === 'Illustrative Sample' || form.dataType === 'Sample / Illustrative Data'
+          ? 'Sample / Illustrative Data'
+          : 'Verified Market Feed';
       try {
         const res = await api.marketPrices.create({
           commodity: form.commodity.trim(),
@@ -1256,15 +1300,17 @@ export default function App() {
           mandiAvg: Number(form.mandiAvg),
           unit: form.unit,
           dataSource: form.dataSource.trim(),
-          dataType: form.dataType,
+          dataType: normalizedDataType,
           lastUpdated: form.lastUpdated,
         });
         setMarketPrices((prev) => [withId(res.marketPrice), ...prev]);
         showToast(`Recorded market price for ${res.marketPrice.commodity}.`);
+        return { ok: true };
       } catch (err) {
-        showToast(err.message || 'Unable to record market price.', 'error');
+        const msg = err.message || 'Unable to record market price.';
+        showToast(msg, 'error');
+        return { ok: false, error: msg };
       }
-      return;
     }
 
     if (type === 'add-service-provider') {
@@ -1359,6 +1405,13 @@ export default function App() {
   const activeProducts = products.filter(
     (p) => p.status !== 'paused' && p.moderationStatus !== 'Flagged'
   );
+  const isFarmerUser = currentUser?.role === 'Farmer';
+  const farmerProducts = isFarmerUser
+    ? products.filter((p) => !p.farmerId || p.farmerId === currentUser.id)
+    : products;
+  const visibleProducts = isFarmerUser
+    ? activeProducts.filter((p) => !p.farmerId || p.farmerId === currentUser.id)
+    : activeProducts;
 
   if (activePage === 'admin-dashboard') {
     return (
@@ -1401,7 +1454,7 @@ export default function App() {
       <Suspense fallback={<DashboardLoadingFallback />}>
         <FarmerDashboard
           currentUser={currentUser}
-          products={products}
+          products={farmerProducts}
           onAddProduct={handleAddProductFromDashboard}
           onToggleProductStatus={handleToggleProductStatus}
           onDeleteProduct={handleDeleteProduct}
@@ -1415,7 +1468,11 @@ export default function App() {
           groupBuys={groupBuys}
           onOpenModal={setActionModal}
           reviews={reviews}
-          farmerProfile={farmers[0] || null}
+          farmerProfile={
+            (currentUser && normalizeFarmerFromUser(currentUser)) ||
+            farmers[0] ||
+            null
+          }
           onSaveFarmerProfile={handleSaveFarmerProfile}
           settings={farmerSettings}
           onSaveSettings={(next) => {
@@ -1574,18 +1631,18 @@ export default function App() {
       <div style={{ flex: 1 }}>
         {activePage === 'home' && (
           <HomePage
-            products={activeProducts}
+            products={visibleProducts}
             farmers={farmers}
             wholesaleRequests={wholesaleRequests}
             groupBuys={groupBuys}
             upcomingHarvests={upcomingHarvests}
             serviceProviders={serviceProviders}
-            wishlist={wishlist}
-            onToggleWishlist={handleToggleWishlist}
+            wishlist={isFarmerUser ? [] : wishlist}
+            onToggleWishlist={isFarmerUser ? null : handleToggleWishlist}
             onNavigate={handleNavigate}
             onSelectCategory={handleSelectCategory}
             onViewProduct={handleViewProduct}
-            onAddToCart={handleAddToCart}
+            onAddToCart={isFarmerUser ? null : handleAddToCart}
             onOpenModal={setActionModal}
             onOpenGroupDetails={handleOpenGroupDetails}
             onOpenHarvestBooking={handleOpenHarvestBooking}
@@ -1607,15 +1664,15 @@ export default function App() {
 
         {activePage === 'marketplace' && (
           <MarketplacePage
-            products={activeProducts}
-            wishlist={wishlist}
-            onToggleWishlist={handleToggleWishlist}
+            products={visibleProducts}
+            wishlist={isFarmerUser ? [] : wishlist}
+            onToggleWishlist={isFarmerUser ? null : handleToggleWishlist}
             selectedCategory={selectedCategory}
             onSelectCategory={setSelectedCategory}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
             onViewProduct={handleViewProduct}
-            onAddToCart={handleAddToCart}
+            onAddToCart={isFarmerUser ? null : handleAddToCart}
             onOpenModal={setActionModal}
           />
         )}
@@ -1623,12 +1680,12 @@ export default function App() {
         {activePage === 'product-details' && (
           <ProductDetailsPage
             product={selectedProduct}
-            allProducts={activeProducts}
+            allProducts={visibleProducts}
             reviews={reviews}
             onAddReview={handleAddReview}
             onBack={() => handleNavigate('marketplace')}
-            onAddToCart={handleAddToCart}
-            onBuyNow={handleBuyNow}
+            onAddToCart={isFarmerUser ? null : handleAddToCart}
+            onBuyNow={isFarmerUser ? null : handleBuyNow}
             onViewProduct={handleViewProduct}
           />
         )}
@@ -1688,14 +1745,16 @@ export default function App() {
         }
       />
 
-      <CartDrawer
-        isOpen={isCartOpen}
-        onClose={() => setIsCartOpen(false)}
-        items={cart}
-        onUpdateQty={handleUpdateQty}
-        onRemove={handleRemoveCart}
-        onProceedToCheckout={handleProceedToCheckout}
-      />
+      {!isFarmerUser && (
+        <CartDrawer
+          isOpen={isCartOpen}
+          onClose={() => setIsCartOpen(false)}
+          items={cart}
+          onUpdateQty={handleUpdateQty}
+          onRemove={handleRemoveCart}
+          onProceedToCheckout={handleProceedToCheckout}
+        />
+      )}
 
       <ActionModal
         modalState={actionModal}

@@ -1,5 +1,5 @@
 const { z } = require('zod');
-const { PUBLIC_ACCOUNT_TYPES, ALL_ROLES } = require('../models/User');
+const { PUBLIC_ACCOUNT_TYPES, ALL_ROLES } = require('../../../database/models/User');
 
 const registerSchema = z
   .object({

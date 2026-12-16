@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { PRODUCT_UNITS } = require('./Product');
 
 const reservationSchema = new mongoose.Schema(
   {
@@ -59,7 +60,7 @@ const harvestSchema = new mongoose.Schema(
     },
     unit: {
       type: String,
-      enum: ['kg', 'quintal', 'ton', 'piece'],
+      enum: PRODUCT_UNITS,
       default: 'kg',
     },
     preBookPrice: {

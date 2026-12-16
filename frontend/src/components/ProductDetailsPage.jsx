@@ -186,85 +186,91 @@ export default function ProductDetailsPage({
                 </div>
               </div>
 
-              {/* Quantity Selector + Actions */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap', paddingTop: '0.4rem' }}>
-                <div>
-                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--ink-600)', marginBottom: '0.3rem' }}>
-                    Quantity ({product.unit})
-                  </div>
-                  <div
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      border: '1px solid var(--border-soft)',
-                      borderRadius: 'var(--radius-md)',
-                      background: 'var(--cream-50)',
-                      padding: '0.2rem',
-                    }}
-                  >
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => setQty((prev) => Math.max(minQty, prev - 1))}
-                      aria-label="Decrease quantity"
-                    >
-                      <Minus size={15} />
-                    </button>
-                    <input
-                      type="number"
-                      min={minQty}
-                      max={maxQty}
-                      value={qty}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        if (!Number.isNaN(val)) {
-                          setQty(Math.max(minQty, Math.min(maxQty, val)));
-                        }
-                      }}
-                      className="tabular-nums"
+              {/* Quantity Selector + Actions (hidden for Farmer accounts) */}
+              {(onAddToCart || onBuyNow) && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap', paddingTop: '0.4rem' }}>
+                  <div>
+                    <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--ink-600)', marginBottom: '0.3rem' }}>
+                      Quantity ({product.unit})
+                    </div>
+                    <div
                       style={{
-                        width: 56,
-                        textAlign: 'center',
-                        border: 'none',
-                        background: 'transparent',
-                        fontWeight: 700,
-                        fontSize: '0.95rem',
-                        color: 'var(--forest-900)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        border: '1px solid var(--border-soft)',
+                        borderRadius: 'var(--radius-md)',
+                        background: 'var(--cream-50)',
+                        padding: '0.2rem',
                       }}
-                      aria-label="Order quantity"
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => setQty((prev) => Math.min(maxQty, prev + 1))}
-                      aria-label="Increase quantity"
                     >
-                      <Plus size={15} />
-                    </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setQty((prev) => Math.max(minQty, prev - 1))}
+                        aria-label="Decrease quantity"
+                      >
+                        <Minus size={15} />
+                      </button>
+                      <input
+                        type="number"
+                        min={minQty}
+                        max={maxQty}
+                        value={qty}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          if (!Number.isNaN(val)) {
+                            setQty(Math.max(minQty, Math.min(maxQty, val)));
+                          }
+                        }}
+                        className="tabular-nums"
+                        style={{
+                          width: 56,
+                          textAlign: 'center',
+                          border: 'none',
+                          background: 'transparent',
+                          fontWeight: 700,
+                          fontSize: '0.95rem',
+                          color: 'var(--forest-900)',
+                        }}
+                        aria-label="Order quantity"
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => setQty((prev) => Math.min(maxQty, prev + 1))}
+                        aria-label="Increase quantity"
+                      >
+                        <Plus size={15} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '0.65rem', flex: 1, minWidth: 240, alignSelf: 'flex-end' }}>
+                    {onAddToCart && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-lg"
+                        style={{ flex: 1 }}
+                        onClick={() => onAddToCart(product, qty)}
+                      >
+                        <ShoppingCart size={17} />
+                        Add to Cart
+                      </button>
+                    )}
+                    {onBuyNow && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-lg"
+                        style={{ flex: 1 }}
+                        onClick={() => onBuyNow(product, qty)}
+                      >
+                        <Zap size={17} />
+                        Buy Now
+                      </button>
+                    )}
                   </div>
                 </div>
-
-                <div style={{ display: 'flex', gap: '0.65rem', flex: 1, minWidth: 240, alignSelf: 'flex-end' }}>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-lg"
-                    style={{ flex: 1 }}
-                    onClick={() => onAddToCart(product, qty)}
-                  >
-                    <ShoppingCart size={17} />
-                    Add to Cart
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-lg"
-                    style={{ flex: 1 }}
-                    onClick={() => onBuyNow(product, qty)}
-                  >
-                    <Zap size={17} />
-                    Buy Now
-                  </button>
-                </div>
-              </div>
+              )}
             </div>
           </div>
 

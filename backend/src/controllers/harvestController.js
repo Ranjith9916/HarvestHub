@@ -1,4 +1,4 @@
-const Harvest = require('../models/Harvest');
+const Harvest = require('../../../database/models/Harvest');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 

@@ -1,5 +1,5 @@
-const Category = require('../models/Category');
-const MarketPrice = require('../models/MarketPrice');
+const Category = require('../../../database/models/Category');
+const MarketPrice = require('../../../database/models/MarketPrice');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 

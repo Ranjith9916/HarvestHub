@@ -1,8 +1,9 @@
 const request = require('supertest');
 const app = require('../src/app');
-const { Product } = require('../src/models/Product');
-const { User } = require('../src/models/User');
-const { runSeed } = require('../src/utils/seed');
+const { Product } = require('../../database/models/Product');
+const { Order } = require('../../database/models/Order');
+const { User } = require('../../database/models/User');
+const { runSeed } = require('../../database/seed');
 
 async function registerUser(overrides = {}) {
   const base = {
@@ -92,6 +93,28 @@ describe('HarvestHub Backend API Integration Tests', () => {
 
     expect(res.status).toBe(403);
     expect(res.body.ok).toBe(false);
+
+    // Farmer creating product with UI modal values (Grade A+, tonne) succeeds
+    const farmerReg = await registerUser({
+      name: 'Modal UI Farmer',
+      role: 'Farmer',
+      farmName: 'Harvest Valley',
+    });
+    const modalProd = await request(app)
+      .post('/api/v1/products')
+      .set('Authorization', `Bearer ${farmerReg.body.token}`)
+      .send({
+        name: 'Sona Masoori Paddy',
+        category: 'Grains',
+        price: 42000,
+        unit: 'tonne',
+        availableQty: 10,
+        qualityGrade: 'Grade A+',
+        location: 'Mysuru, Karnataka',
+      });
+    expect(modalProd.status).toBe(201);
+    expect(modalProd.body.product.qualityGrade).toBe('Grade A+');
+    expect(modalProd.body.product.unit).toBe('tonne');
   });
 
   test('Rejects an order when requested quantity exceeds available stock and keeps stock intact', async () => {
@@ -138,6 +161,7 @@ describe('HarvestHub Backend API Integration Tests', () => {
 
     const productAfter = await Product.findById(productId);
     expect(productAfter.availableQty).toBe(20);
+    expect(await Order.countDocuments()).toBe(0);
   });
 
   test('Simulated payment success deducts stock and marks paid; simulated failure marks failed and restores stock', async () => {
@@ -184,6 +208,18 @@ describe('HarvestHub Backend API Integration Tests', () => {
 
     let updatedProduct = await Product.findById(productId);
     expect(updatedProduct.availableQty).toBe(40);
+    const paidOrderDb = await Order.findById(paidOrder.body.order._id);
+    expect(paidOrderDb.paymentStatus).toBe('paid');
+    expect(paidOrderDb.deliveryStatus).toBe('Payment Confirmed');
+    expect(paidOrderDb.stockRestored).toBe(false);
+
+    // Already-paid order rejects simulated failure callback (400) and keeps DB state untouched
+    const invalidFailPaid = await request(app)
+      .post(`/api/v1/orders/${paidOrder.body.order._id}/payment`)
+      .set('Authorization', `Bearer ${buyerReg.body.token}`)
+      .send({ outcome: 'failed' });
+    expect(invalidFailPaid.status).toBe(400);
+    expect((await Product.findById(productId)).availableQty).toBe(40);
 
     // 2. Simulated payment failure (Demo Card) restores stock
     const failedOrder = await request(app)
@@ -204,6 +240,10 @@ describe('HarvestHub Backend API Integration Tests', () => {
 
     updatedProduct = await Product.findById(productId);
     expect(updatedProduct.availableQty).toBe(40);
+    const failedOrderDb = await Order.findById(failedOrder.body.order._id);
+    expect(failedOrderDb.paymentStatus).toBe('failed');
+    expect(failedOrderDb.deliveryStatus).toBe('Cancelled');
+    expect(failedOrderDb.stockRestored).toBe(true);
 
     // 3. COD starts pending, then simulated payment transition to failed restores remaining stock
     const codOrder = await request(app)
@@ -218,6 +258,7 @@ describe('HarvestHub Backend API Integration Tests', () => {
     expect(codOrder.status).toBe(201);
     expect(codOrder.body.order.paymentStatus).toBe('pending');
     expect((await Product.findById(productId)).availableQty).toBe(35);
+    expect((await Order.findById(codOrder.body.order._id)).paymentStatus).toBe('pending');
 
     const failTransition = await request(app)
       .post(`/api/v1/orders/${codOrder.body.order._id}/payment`)
@@ -226,6 +267,18 @@ describe('HarvestHub Backend API Integration Tests', () => {
     expect(failTransition.status).toBe(200);
     expect(failTransition.body.order.paymentStatus).toBe('failed');
     expect((await Product.findById(productId)).availableQty).toBe(40);
+    const codAfterFailDb = await Order.findById(codOrder.body.order._id);
+    expect(codAfterFailDb.paymentStatus).toBe('failed');
+    expect(codAfterFailDb.deliveryStatus).toBe('Cancelled');
+    expect(codAfterFailDb.stockRestored).toBe(true);
+
+    // Cannot reactivate cancelled order back to Delivered (400)
+    const reactivateRes = await request(app)
+      .patch(`/api/v1/orders/${codOrder.body.order._id}/status`)
+      .set('Authorization', `Bearer ${farmerReg.body.token}`)
+      .send({ deliveryStatus: 'Delivered' });
+    expect(reactivateRes.status).toBe(400);
+    expect((await Order.findById(codOrder.body.order._id)).deliveryStatus).toBe('Cancelled');
   });
 
   test('Group-buying capacity validation rejects excess joins and marks Funded when filled', async () => {
@@ -562,5 +615,231 @@ describe('HarvestHub Backend API Integration Tests', () => {
     expect(fail1.status).toBe(200);
     expect(fail2.status).toBe(200);
     expect((await Product.findById(productId)).availableQty).toBe(7);
+    const failedConcurrentOrder = await Order.findById(targetOrderId);
+    expect(failedConcurrentOrder.paymentStatus).toBe('failed');
+    expect(failedConcurrentOrder.deliveryStatus).toBe('Cancelled');
+    expect(failedConcurrentOrder.stockRestored).toBe(true);
+    expect(await Order.countDocuments()).toBe(2);
+  });
+
+  test('Product CRUD, Digital Quality Passport fields, ownership 403 checks, and pause/moderation visibility', async () => {
+    const seedSummary = await runSeed();
+    const adminLogin = await request(app).post('/api/v1/auth/login').send({
+      identifier: seedSummary.adminEmail,
+      password: process.env.ADMIN_PASSWORD || 'ChangeMeAdmin123!',
+      expectedRole: 'Admin',
+    });
+    const adminToken = adminLogin.body.token;
+
+    const ownerFarmer = await registerUser({
+      name: 'Owner Farmer',
+      role: 'Farmer',
+      farmName: 'Sunrise Plot',
+    });
+    const otherFarmer = await registerUser({
+      name: 'Other Farmer',
+      role: 'Farmer',
+      farmName: 'Moonlight Plot',
+    });
+    const buyer = await registerUser({ name: 'Checker Buyer', role: 'Consumer/Buyer' });
+
+    // RBAC: non-provider cannot create service; non-admin cannot access admin overview
+    const forbidService = await request(app)
+      .post('/api/v1/services')
+      .set('Authorization', `Bearer ${buyer.body.token}`)
+      .send({
+        serviceCategory: 'Tractor Rental',
+        serviceName: 'Unauthorized Tractor',
+        rate: '₹900/hr',
+        location: 'Pune',
+      });
+    expect(forbidService.status).toBe(403);
+
+    const forbidAdmin = await request(app)
+      .get('/api/v1/admin/overview')
+      .set('Authorization', `Bearer ${ownerFarmer.body.token}`);
+    expect(forbidAdmin.status).toBe(403);
+
+    // Invalid password returns 401
+    const badLogin = await request(app).post('/api/v1/auth/login').send({
+      identifier: ownerFarmer.body.user.email,
+      password: 'WrongPassword999!',
+    });
+    expect(badLogin.status).toBe(401);
+    expect(badLogin.body.ok).toBe(false);
+
+    // Create product with Digital Quality Passport fields
+    const createdRes = await request(app)
+      .post('/api/v1/products')
+      .set('Authorization', `Bearer ${ownerFarmer.body.token}`)
+      .send({
+        name: 'Organic Finger Millet',
+        category: 'Grains',
+        price: 75,
+        unit: 'kg',
+        availableQty: 150,
+        minOrderQty: 5,
+        qualityGrade: 'A',
+        harvestDate: '2026-12-10',
+        location: 'Hassan, Karnataka',
+        qualityInfo: '11% moisture, sun-cured, residue-free',
+        images: ['/images/prod-basmati.jpg', '/images/hero-farm.jpg'],
+        description: 'Stone-cleaned ragi millet grain.',
+      });
+    expect(createdRes.status).toBe(201);
+    const productId = createdRes.body.product._id;
+
+    // GET /:id returns Digital Quality Passport fields
+    const detailRes = await request(app).get(`/api/v1/products/${productId}`);
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.product.qualityGrade).toBe('A');
+    expect(detailRes.body.product.harvestDate).toBe('2026-12-10');
+    expect(detailRes.body.product.qualityInfo).toContain('11% moisture');
+    expect(detailRes.body.product.images).toHaveLength(2);
+
+    // Another Farmer cannot update or delete owner's product (403)
+    const hijackPatch = await request(app)
+      .patch(`/api/v1/products/${productId}`)
+      .set('Authorization', `Bearer ${otherFarmer.body.token}`)
+      .send({ price: 1 });
+    expect(hijackPatch.status).toBe(403);
+
+    const hijackDelete = await request(app)
+      .delete(`/api/v1/products/${productId}`)
+      .set('Authorization', `Bearer ${otherFarmer.body.token}`);
+    expect(hijackDelete.status).toBe(403);
+
+    // Owner updates price & toggles paused status (hidden from default public listing)
+    const ownerPatch = await request(app)
+      .patch(`/api/v1/products/${productId}`)
+      .set('Authorization', `Bearer ${ownerFarmer.body.token}`)
+      .send({ price: 80 });
+    expect(ownerPatch.status).toBe(200);
+    expect(ownerPatch.body.product.price).toBe(80);
+
+    const pauseRes = await request(app)
+      .patch(`/api/v1/products/${productId}/status`)
+      .set('Authorization', `Bearer ${ownerFarmer.body.token}`);
+    expect(pauseRes.status).toBe(200);
+    expect(pauseRes.body.product.status).toBe('paused');
+
+    const publicActive = await request(app).get('/api/v1/products');
+    expect(publicActive.body.products.some((p) => p._id === productId)).toBe(false);
+
+    // Resume then Flag by Admin hides from public listing as well
+    await request(app)
+      .patch(`/api/v1/products/${productId}/status`)
+      .set('Authorization', `Bearer ${ownerFarmer.body.token}`);
+    const flagRes = await request(app)
+      .patch(`/api/v1/admin/products/${productId}/moderate`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ moderationStatus: 'Flagged' });
+    expect(flagRes.status).toBe(200);
+    expect(flagRes.body.product.moderationStatus).toBe('Flagged');
+
+    const publicAfterFlag = await request(app).get('/api/v1/products');
+    expect(publicAfterFlag.body.products.some((p) => p._id === productId)).toBe(false);
+
+    // Owner deletes product -> removed from DB
+    const delRes = await request(app)
+      .delete(`/api/v1/products/${productId}`)
+      .set('Authorization', `Bearer ${ownerFarmer.body.token}`);
+    expect(delRes.status).toBe(200);
+    expect(await Product.findById(productId)).toBeNull();
+
+    // Admin deactivates otherFarmer -> login returns 403
+    const deactRes = await request(app)
+      .patch(`/api/v1/admin/users/${otherFarmer.body.user._id}/status`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(deactRes.status).toBe(200);
+    expect(deactRes.body.user.accountStatus).toBe('Deactivated');
+
+    const deactLogin = await request(app).post('/api/v1/auth/login').send({
+      identifier: otherFarmer.body.user.email,
+      password: 'Password123!',
+    });
+    expect(deactLogin.status).toBe(403);
+  });
+
+  test('Order delivery stage progression and harvest reservation cancellation restore inventory accurately', async () => {
+    const farmer = await registerUser({
+      name: 'Stage Farmer',
+      role: 'Farmer',
+      farmName: 'Stage Orchards',
+    });
+    const buyer = await registerUser({ name: 'Stage Buyer', role: 'Consumer/Buyer' });
+
+    const prod = await request(app)
+      .post('/api/v1/products')
+      .set('Authorization', `Bearer ${farmer.body.token}`)
+      .send({
+        name: 'Fresh Red Onions',
+        category: 'Vegetables',
+        price: 36,
+        unit: 'kg',
+        availableQty: 40,
+        location: 'Lasalgaon, Maharashtra',
+      });
+    const productId = prod.body.product._id;
+
+    const orderRes = await request(app)
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${buyer.body.token}`)
+      .send({
+        buyerContact: '9876543210',
+        deliveryAddress: '12 FC Road, Pune',
+        paymentMethod: 'Demo UPI',
+        items: [{ productId, qty: 10 }],
+      });
+    expect(orderRes.status).toBe(201);
+    const orderId = orderRes.body.order._id;
+
+    for (const stage of ['Farmer Processing', 'Ready for Dispatch', 'Out for Delivery', 'Delivered']) {
+      const stepRes = await request(app)
+        .patch(`/api/v1/orders/${orderId}/status`)
+        .set('Authorization', `Bearer ${farmer.body.token}`)
+        .send({ deliveryStatus: stage });
+      expect(stepRes.status).toBe(200);
+      expect(stepRes.body.order.deliveryStatus).toBe(stage);
+    }
+
+    const finalOrder = await request(app)
+      .get(`/api/v1/orders/${orderId}`)
+      .set('Authorization', `Bearer ${buyer.body.token}`);
+    expect(finalOrder.status).toBe(200);
+    expect(finalOrder.body.order.trackingHistory.length).toBeGreaterThanOrEqual(6);
+
+    const finalOrderDb = await Order.findById(orderId);
+    expect(finalOrderDb.deliveryStatus).toBe('Delivered');
+    expect(finalOrderDb.trackingHistory.length).toBeGreaterThanOrEqual(6);
+    expect((await Product.findById(productId)).availableQty).toBe(30);
+
+    // Pre-harvest cancellation restores availableQty
+    const harvestRes = await request(app)
+      .post('/api/v1/harvests')
+      .set('Authorization', `Bearer ${farmer.body.token}`)
+      .send({
+        crop: 'Summer Alphonso Lot',
+        location: 'Ratnagiri',
+        expectedDate: '2027-04-01',
+        expectedQty: 50,
+        unit: 'kg',
+        preBookPrice: 400,
+      });
+    const harvestId = harvestRes.body.harvest._id;
+
+    const resv = await request(app)
+      .post(`/api/v1/harvests/${harvestId}/reserve`)
+      .set('Authorization', `Bearer ${buyer.body.token}`)
+      .send({ contact: '9876543210', quantity: 15, location: 'Pune' });
+    expect(resv.status).toBe(201);
+    expect(resv.body.harvest.availableQty).toBe(35);
+
+    const cancelResv = await request(app)
+      .patch(`/api/v1/harvests/${harvestId}/reservations/${resv.body.reservation._id}`)
+      .set('Authorization', `Bearer ${farmer.body.token}`)
+      .send({ status: 'Cancelled' });
+    expect(cancelResv.status).toBe(200);
+    expect(cancelResv.body.harvest.availableQty).toBe(50);
   });
 });

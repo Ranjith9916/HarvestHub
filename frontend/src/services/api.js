@@ -32,6 +32,7 @@ async function request(path, options = {}) {
   };
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
+    cache: 'no-store',
     ...options,
     headers,
   });
@@ -39,7 +40,13 @@ async function request(path, options = {}) {
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok || data.ok === false) {
-    const err = new Error(data.message || `Request failed (${response.status})`);
+    const firstDetail =
+      Array.isArray(data.details) && data.details[0]?.message
+        ? `: ${data.details[0].message}`
+        : '';
+    const err = new Error(
+      (data.message || `Request failed (${response.status})`) + firstDetail
+    );
     err.status = response.status;
     err.details = data.details;
     throw err;

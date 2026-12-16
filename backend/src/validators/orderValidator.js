@@ -1,5 +1,5 @@
 const { z } = require('zod');
-const { PAYMENT_METHODS, DELIVERY_STAGES } = require('../models/Order');
+const { PAYMENT_METHODS, DELIVERY_STAGES } = require('../../../database/models/Order');
 
 const orderItemSchema = z.object({
   productId: z.string().trim().min(1, 'productId is required'),

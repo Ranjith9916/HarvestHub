@@ -8,7 +8,7 @@
     "dev:backend": "npm --prefix backend run dev",
     "dev:frontend": "npm --prefix frontend run dev",
     "build": "npm --prefix frontend run build",
-    "seed": "npm --prefix backend run seed",
+    "seed": "node database/seed.js",
     "test": "npm --prefix backend test"
   },
   "devDependencies": {

@@ -1,6 +1,6 @@
 const jwt = require('jsonwebtoken');
-const { User, PUBLIC_ACCOUNT_TYPES } = require('../models/User');
-const { Service } = require('../models/Service');
+const { User, PUBLIC_ACCOUNT_TYPES } = require('../../../database/models/User');
+const { Service } = require('../../../database/models/Service');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 const { getJwtSecret } = require('../middleware/authMiddleware');

@@ -1,6 +1,7 @@
-require('dotenv').config();
+const path = require('path');
+require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const app = require('./app');
-const { connectDB, disconnectDB } = require('./config/db');
+const { connectDB, disconnectDB } = require('../../database/config/db');
 
 const PORT = Number(process.env.PORT) || 5000;
 

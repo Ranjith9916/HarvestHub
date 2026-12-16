@@ -259,15 +259,17 @@ export default function Navbar({
               </div>
             )}
 
-            <button
-              type="button"
-              className="cart-btn"
-              onClick={onOpenCart}
-              aria-label={`Open cart with ${cartCount} items`}
-            >
-              <ShoppingCart size={19} />
-              {cartCount > 0 && <span className="cart-btn__badge">{cartCount}</span>}
-            </button>
+            {currentUser?.role !== 'Farmer' && (
+              <button
+                type="button"
+                className="cart-btn"
+                onClick={onOpenCart}
+                aria-label={`Open cart with ${cartCount} items`}
+              >
+                <ShoppingCart size={19} />
+                {cartCount > 0 && <span className="cart-btn__badge">{cartCount}</span>}
+              </button>
+            )}
 
             <button
               type="button"

@@ -1,5 +1,5 @@
-const { Product } = require('../models/Product');
-const Review = require('../models/Review');
+const { Product } = require('../../../database/models/Product');
+const Review = require('../../../database/models/Review');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 
@@ -78,7 +78,7 @@ const createProduct = asyncHandler(async (req, res) => {
   const body = req.body;
   const gallery =
     Array.isArray(body.images) && body.images.length > 0
-      ? Array.from(new Set([body.image, ...body.images]))
+      ? Array.from(new Set(body.image ? [body.image, ...body.images] : body.images))
       : [body.image || '/images/prod-tomatoes.jpg'];
 
   const product = await Product.create({

@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { PRODUCT_UNITS } = require('./Product');
 
 const participantSchema = new mongoose.Schema(
   {
@@ -56,7 +57,7 @@ const groupPurchaseSchema = new mongoose.Schema(
     },
     unit: {
       type: String,
-      enum: ['kg', 'quintal', 'ton', 'piece'],
+      enum: PRODUCT_UNITS,
       default: 'kg',
     },
     groupPrice: {

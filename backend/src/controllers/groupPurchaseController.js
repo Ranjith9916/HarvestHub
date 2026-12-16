@@ -1,4 +1,4 @@
-const GroupPurchase = require('../models/GroupPurchase');
+const GroupPurchase = require('../../../database/models/GroupPurchase');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 

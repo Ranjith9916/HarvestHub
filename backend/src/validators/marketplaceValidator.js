@@ -1,7 +1,7 @@
 const { z } = require('zod');
-const { PRODUCT_UNITS } = require('../models/Product');
-const { SERVICE_CATEGORIES } = require('../models/Service');
-const { BOOKING_STATUSES } = require('../models/ServiceBooking');
+const { PRODUCT_UNITS } = require('../../../database/models/Product');
+const { SERVICE_CATEGORIES } = require('../../../database/models/Service');
+const { BOOKING_STATUSES } = require('../../../database/models/ServiceBooking');
 
 const createGroupSchema = z.object({
   title: z.string().trim().min(2, 'Group title is required').max(160),

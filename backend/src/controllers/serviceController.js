@@ -1,6 +1,6 @@
-const { Service } = require('../models/Service');
-const { ServiceBooking } = require('../models/ServiceBooking');
-const Review = require('../models/Review');
+const { Service } = require('../../../database/models/Service');
+const { ServiceBooking } = require('../../../database/models/ServiceBooking');
+const Review = require('../../../database/models/Review');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 

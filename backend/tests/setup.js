@@ -1,6 +1,6 @@
 const path = require('path');
-const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
+const { mongoose } = require('../../database/config/db');
 
 let mongoServer;
 

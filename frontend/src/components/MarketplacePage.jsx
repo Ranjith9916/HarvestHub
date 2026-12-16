@@ -102,7 +102,10 @@ export default function MarketplacePage({
     } else if (sortBy === 'popularity') {
       sorted.sort((a, b) => (b.cartAdds || 0) - (a.cartAdds || 0));
     } else {
-      sorted.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      sorted.sort(
+        (a, b) =>
+          new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      );
     }
     return sorted;
   }, [

@@ -84,19 +84,22 @@ export default function ProductCard({
             <button
               type="button"
               className="btn btn-secondary btn-sm"
+              style={!onAddToCart ? { gridColumn: '1 / -1', flex: 1 } : undefined}
               onClick={() => onViewDetails(product)}
             >
               <Eye size={14} />
               View Details
             </button>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => onAddToCart(product, product.minOrderQty || 1)}
-            >
-              <ShoppingCart size={14} />
-              Add to Cart
-            </button>
+            {onAddToCart && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => onAddToCart(product, product.minOrderQty || 1)}
+              >
+                <ShoppingCart size={14} />
+                Add to Cart
+              </button>
+            )}
           </div>
         </div>
       </div>

@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { PRODUCT_UNITS } = require('./Product');
 
 const marketPriceSchema = new mongoose.Schema(
   {
@@ -34,7 +35,7 @@ const marketPriceSchema = new mongoose.Schema(
     },
     unit: {
       type: String,
-      enum: ['kg', 'quintal', 'ton', 'piece'],
+      enum: PRODUCT_UNITS,
       default: 'quintal',
     },
     dataSource: {

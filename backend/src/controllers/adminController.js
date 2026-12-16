@@ -1,11 +1,11 @@
-const { User } = require('../models/User');
-const { Product } = require('../models/Product');
-const { Order } = require('../models/Order');
-const { Service } = require('../models/Service');
-const { ServiceBooking } = require('../models/ServiceBooking');
-const GroupPurchase = require('../models/GroupPurchase');
-const WholesaleRequest = require('../models/WholesaleRequest');
-const Review = require('../models/Review');
+const { User } = require('../../../database/models/User');
+const { Product } = require('../../../database/models/Product');
+const { Order } = require('../../../database/models/Order');
+const { Service } = require('../../../database/models/Service');
+const { ServiceBooking } = require('../../../database/models/ServiceBooking');
+const GroupPurchase = require('../../../database/models/GroupPurchase');
+const WholesaleRequest = require('../../../database/models/WholesaleRequest');
+const Review = require('../../../database/models/Review');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 

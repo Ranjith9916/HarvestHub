@@ -339,7 +339,12 @@ export function ActionModal({ modalState, onClose, onSubmitAction }) {
     notes: '',
   });
 
+  const [modalError, setModalError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
   useEffect(() => {
+    setModalError('');
+    setIsSubmitting(false);
     if (!modalState) return undefined;
     const handleKey = (e) => {
       if (e.key === 'Escape') onClose();
@@ -401,10 +406,20 @@ export function ActionModal({ modalState, onClose, onSubmitAction }) {
     });
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    onSubmitAction({ type, item, defaultMode, form });
-    onClose();
+    setModalError('');
+    setIsSubmitting(true);
+    try {
+      const result = await onSubmitAction({ type, item, defaultMode, form });
+      if (result?.ok === false) {
+        setModalError(result.error || 'Action failed. Please review your entries.');
+        return;
+      }
+      onClose();
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const titles = {
@@ -484,6 +499,21 @@ export function ActionModal({ modalState, onClose, onSubmitAction }) {
           </div>
         ) : (
           <form onSubmit={handleSubmit} style={{ display: 'grid', gap: '0.9rem' }}>
+            {modalError && (
+              <div
+                style={{
+                  padding: '0.7rem 0.9rem',
+                  borderRadius: 'var(--radius-md)',
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#991b1b',
+                  fontSize: '0.85rem',
+                  fontWeight: 600,
+                }}
+              >
+                {modalError}
+              </div>
+            )}
             {type === 'auth' && (
               <>
                 {(defaultMode === 'register' || defaultMode === 'farmer') && (
@@ -1031,7 +1061,7 @@ export function ActionModal({ modalState, onClose, onSubmitAction }) {
               </>
             )}
 
-            <button type="submit" className="btn btn-primary btn-lg">
+            <button type="submit" className="btn btn-primary btn-lg" disabled={isSubmitting}>
               <CheckCircle2 size={18} />
               {type === 'auth'
                 ? defaultMode === 'login'
