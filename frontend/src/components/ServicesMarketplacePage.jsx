@@ -97,10 +97,10 @@ export default function ServicesMarketplacePage({
     setBookingModalOpen(true);
   };
 
-  const handleConfirmBooking = (e) => {
+  const handleConfirmBooking = async (e) => {
     e.preventDefault();
     const chosen = services.find((s) => s.id === bookingForm.serviceId);
-    const created = onBookService({
+    const created = await onBookService({
       serviceId: chosen?.id || null,
       serviceName: chosen
         ? chosen.serviceName || chosen.serviceCategory
@@ -115,13 +115,15 @@ export default function ServicesMarketplacePage({
       contact: bookingForm.contact.trim(),
       requirements: bookingForm.requirements.trim(),
     });
-    setBookingConfirmation(created);
-    setBookingForm((prev) => ({
-      ...prev,
-      date: '',
-      location: '',
-      requirements: '',
-    }));
+    if (created) {
+      setBookingConfirmation(created);
+      setBookingForm((prev) => ({
+        ...prev,
+        date: '',
+        location: '',
+        requirements: '',
+      }));
+    }
   };
 
   /* ================= SERVICE DETAILS VIEW ================= */

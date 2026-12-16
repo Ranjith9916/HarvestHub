@@ -1,6 +1,7 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, Suspense, lazy, useCallback } from 'react';
 import { CheckCircle2, AlertCircle, Loader2, X } from 'lucide-react';
-import { FARMER_IMAGE_PRESETS } from './data/marketplaceData';
+import { CATEGORIES, FARMER_IMAGE_PRESETS } from './data/marketplaceData';
+import api, { getAuthToken, setAuthToken } from './services/api';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
 import HomePage from './components/HomePage';
@@ -48,13 +49,6 @@ function ToastBanner({ toast, onDismiss }) {
   );
 }
 
-const PUBLIC_ACCOUNT_TYPES = [
-  'Farmer',
-  'Consumer/Buyer',
-  'Retailer/Wholesaler',
-  'Agricultural Service Provider',
-];
-
 const INFO_CONTENT = {
   about: {
     title: 'About HarvestHub',
@@ -72,7 +66,7 @@ const INFO_CONTENT = {
   },
   terms: {
     title: 'Terms and Privacy',
-    body: 'HarvestHub stores your locally created marketplace listings, account session, and cart items in browser storage until connected to a remote server. Product quality grades, quantities, and prices are published directly by participating farmers and suppliers.',
+    body: 'HarvestHub synchronizes user accounts, product listings, orders, quotations, and service bookings with the HarvestHub API server while preserving shopping cart preferences locally in your browser.',
   },
 };
 
@@ -85,6 +79,103 @@ function readStorage(key, fallback) {
   }
 }
 
+const PAYMENT_STATUS_DISPLAY = {
+  paid: 'Demo Paid',
+  pending: 'Cash on Delivery',
+  failed: 'Failed',
+};
+
+function withId(doc) {
+  if (!doc || typeof doc !== 'object') return doc;
+  return { ...doc, id: doc.id || doc._id };
+}
+
+function normalizeUser(u) {
+  if (!u) return null;
+  return {
+    ...u,
+    id: u._id || u.id,
+    verificationStatus:
+      u.role === 'Farmer' ? u.farmerVerificationStatus : u.providerVerificationStatus,
+  };
+}
+
+function normalizeFarmerFromUser(u) {
+  return {
+    id: u._id || u.id,
+    name: u.name,
+    farmName: u.farmName || `${u.name}'s Farm`,
+    location: u.farmLocation || u.location || '',
+    verificationStatus: u.farmerVerificationStatus || 'Pending Verification',
+    submittedDocument: u.submittedDocument || '',
+    mainCrops: Array.isArray(u.mainCrops) ? u.mainCrops : [],
+    image: u.image || FARMER_IMAGE_PRESETS[0].value,
+    bio: u.bio || (u.farmSize ? `Farm Size: ${u.farmSize}` : ''),
+  };
+}
+
+function normalizeOrder(o) {
+  const createdDate = o.createdAt ? String(o.createdAt).slice(0, 10) : new Date().toISOString().slice(0, 10);
+  return {
+    ...o,
+    rawId: o._id || o.rawId || o.id,
+    id: o.orderNumber || o.id || o._id,
+    date: o.date || createdDate,
+    paymentStatus: PAYMENT_STATUS_DISPLAY[o.paymentStatus] || o.paymentStatus,
+    items: (o.items || []).map((item) => ({
+      ...item,
+      id: item.productId || item.id,
+    })),
+  };
+}
+
+function normalizeHarvest(h) {
+  const harvestId = h._id || h.id;
+  return {
+    ...h,
+    id: harvestId,
+    reservations: (h.reservations || []).map((r) => ({
+      ...r,
+      rawId: r._id,
+      id: r.reservationCode || r._id || r.id,
+      harvestId,
+      crop: h.crop,
+    })),
+  };
+}
+
+function normalizeWholesale(w) {
+  return {
+    ...w,
+    id: w._id || w.id,
+  };
+}
+
+function extractBulkOrders(wholesaleList) {
+  return wholesaleList
+    .filter((w) => w.status === 'Accepted' && w.bulkOrder && w.bulkOrder.status !== 'None')
+    .map((w) => ({
+      rawRequestId: w._id || w.id,
+      id: w.bulkOrder.orderCode || w._id || w.id,
+      productName: w.productName,
+      quantity: w.quantity,
+      unit: w.unit,
+      unitPrice: w.bulkOrder.unitPrice,
+      totalAmount: w.bulkOrder.totalAmount,
+      deliveryLocation: w.deliveryLocation || 'Wholesale Warehouse',
+      status: w.bulkOrder.status,
+      date: w.bulkOrder.createdAt ? String(w.bulkOrder.createdAt).slice(0, 10) : '',
+    }));
+}
+
+function normalizeBooking(b) {
+  return {
+    ...b,
+    rawId: b._id || b.rawId || b.id,
+    id: b.bookingCode || b.id || b._id,
+  };
+}
+
 export default function App() {
   const [activePage, setActivePage] = useState('home');
   const [buyerDashInitialTab, setBuyerDashInitialTab] = useState('overview');
@@ -92,50 +183,47 @@ export default function App() {
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const [products, setProducts] = useState(() => readStorage('hh_products', []));
-  const [farmers, setFarmers] = useState(() => readStorage('hh_farmers', []));
-  const [wholesaleRequests, setWholesaleRequests] = useState(() => readStorage('hh_wholesale', []));
-  const [groupBuys, setGroupBuys] = useState(() => readStorage('hh_groups', []));
-  const [joinedGroups, setJoinedGroups] = useState(() => readStorage('hh_joined_groups', []));
-  const [upcomingHarvests, setUpcomingHarvests] = useState(() => readStorage('hh_harvests', []));
-  const [preBookings, setPreBookings] = useState(() => readStorage('hh_prebookings', []));
-  const [orders, setOrders] = useState(() => readStorage('hh_orders', []));
-  const [wishlist, setWishlist] = useState(() => readStorage('hh_wishlist', []));
-  const [reviews, setReviews] = useState(() => readStorage('hh_reviews', []));
-  const [serviceProviders, setServiceProviders] = useState(() => readStorage('hh_service_providers', []));
-  const [serviceRequests, setServiceRequests] = useState(() => readStorage('hh_service_requests', []));
-  const [serviceBookings, setServiceBookings] = useState(() => readStorage('hh_service_bookings', []));
-  const [serviceReviews, setServiceReviews] = useState(() => readStorage('hh_service_reviews', []));
-  const [providerProfile, setProviderProfile] = useState(() => readStorage('hh_provider_profile', null));
-  const [customCategories, setCustomCategories] = useState(() => readStorage('hh_custom_categories', []));
-  const [adminSettings, setAdminSettings] = useState(() =>
-    readStorage('hh_admin_settings', {
-      requireFarmerDocs: true,
-      moderateNewListings: false,
-    })
-  );
-  const [marketPrices, setMarketPrices] = useState(() => readStorage('hh_market_prices', []));
-  const [cart, setCart] = useState(() => readStorage('hh_cart', []));
-  const [users, setUsers] = useState(() => readStorage('hh_users', []));
-  const [currentUser, setCurrentUser] = useState(() => readStorage('hh_current_user', null));
-  const [farmerSettings, setFarmerSettings] = useState(() =>
-    readStorage('hh_farmer_settings', {
-      lowStockThreshold: 25,
-      notifyOrders: true,
-      allowPreBookings: true,
-    })
-  );
-  const [buyerProfile, setBuyerProfile] = useState(() => readStorage('hh_buyer_profile', null));
-  const [buyerSettings, setBuyerSettings] = useState(() =>
-    readStorage('hh_buyer_settings', {
-      orderUpdates: true,
-      groupAlerts: true,
-    })
-  );
-  const [bulkOrders, setBulkOrders] = useState(() => readStorage('hh_bulk_orders', []));
-  const [recurringPurchases, setRecurringPurchases] = useState(() => readStorage('hh_recurring', []));
-  const [wholesalerProfile, setWholesalerProfile] = useState(() => readStorage('hh_wholesaler_profile', null));
+  const [products, setProducts] = useState([]);
+  const [farmers, setFarmers] = useState([]);
+  const [wholesaleRequests, setWholesaleRequests] = useState([]);
+  const [groupBuys, setGroupBuys] = useState([]);
+  const [upcomingHarvests, setUpcomingHarvests] = useState([]);
+  const [preBookings, setPreBookings] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [reviews, setReviews] = useState([]);
+  const [serviceProviders, setServiceProviders] = useState([]);
+  const [serviceRequests, setServiceRequests] = useState([]);
+  const [serviceBookings, setServiceBookings] = useState([]);
+  const [serviceReviews, setServiceReviews] = useState([]);
+  const [customCategories, setCustomCategories] = useState([]);
+  const [marketPrices, setMarketPrices] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [currentUser, setCurrentUser] = useState(null);
 
+  // Cart & UI preferences persist locally across refreshes
+  const [cart, setCart] = useState(() => readStorage('hh_cart', []));
+  const [wishlist, setWishlist] = useState(() => readStorage('hh_wishlist', []));
+  const [joinedGroups, setJoinedGroups] = useState(() => readStorage('hh_joined_groups', []));
+  const [recurringPurchases, setRecurringPurchases] = useState(() => readStorage('hh_recurring', []));
+
+  const [providerProfile, setProviderProfile] = useState(null);
+  const [farmerSettings, setFarmerSettings] = useState({
+    lowStockThreshold: 25,
+    notifyOrders: true,
+    allowPreBookings: true,
+  });
+  const [buyerProfile, setBuyerProfile] = useState(null);
+  const [buyerSettings, setBuyerSettings] = useState({
+    orderUpdates: true,
+    groupAlerts: true,
+  });
+  const [wholesalerProfile, setWholesalerProfile] = useState(null);
+  const [adminSettings, setAdminSettings] = useState({
+    requireFarmerDocs: true,
+    moderateNewListings: false,
+  });
+
+  const [isBootstrapping, setIsBootstrapping] = useState(true);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [selectedProductId, setSelectedProductId] = useState(null);
   const [selectedGroupId, setSelectedGroupId] = useState(null);
@@ -143,107 +231,200 @@ export default function App() {
   const [actionModal, setActionModal] = useState(null);
   const [toast, setToast] = useState(null);
 
+  const showToast = useCallback((msg, kind = 'success') => {
+    setToast({ text: msg, kind });
+    setTimeout(() => setToast(null), 4000);
+  }, []);
+
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [activePage, selectedProductId]);
 
   useEffect(() => {
-    localStorage.setItem('hh_products', JSON.stringify(products));
-  }, [products]);
-  useEffect(() => {
-    localStorage.setItem('hh_farmers', JSON.stringify(farmers));
-  }, [farmers]);
-  useEffect(() => {
-    localStorage.setItem('hh_wholesale', JSON.stringify(wholesaleRequests));
-  }, [wholesaleRequests]);
-  useEffect(() => {
-    localStorage.setItem('hh_groups', JSON.stringify(groupBuys));
-  }, [groupBuys]);
-  useEffect(() => {
-    localStorage.setItem('hh_joined_groups', JSON.stringify(joinedGroups));
-  }, [joinedGroups]);
-  useEffect(() => {
-    localStorage.setItem('hh_harvests', JSON.stringify(upcomingHarvests));
-  }, [upcomingHarvests]);
-  useEffect(() => {
-    localStorage.setItem('hh_prebookings', JSON.stringify(preBookings));
-  }, [preBookings]);
-  useEffect(() => {
-    localStorage.setItem('hh_orders', JSON.stringify(orders));
-  }, [orders]);
+    localStorage.setItem('hh_cart', JSON.stringify(cart));
+  }, [cart]);
   useEffect(() => {
     localStorage.setItem('hh_wishlist', JSON.stringify(wishlist));
   }, [wishlist]);
   useEffect(() => {
-    localStorage.setItem('hh_reviews', JSON.stringify(reviews));
-  }, [reviews]);
-  useEffect(() => {
-    localStorage.setItem('hh_service_providers', JSON.stringify(serviceProviders));
-  }, [serviceProviders]);
-  useEffect(() => {
-    localStorage.setItem('hh_service_requests', JSON.stringify(serviceRequests));
-  }, [serviceRequests]);
-  useEffect(() => {
-    localStorage.setItem('hh_service_bookings', JSON.stringify(serviceBookings));
-  }, [serviceBookings]);
-  useEffect(() => {
-    localStorage.setItem('hh_service_reviews', JSON.stringify(serviceReviews));
-  }, [serviceReviews]);
-  useEffect(() => {
-    localStorage.setItem('hh_provider_profile', JSON.stringify(providerProfile));
-  }, [providerProfile]);
-  useEffect(() => {
-    localStorage.setItem('hh_custom_categories', JSON.stringify(customCategories));
-  }, [customCategories]);
-  useEffect(() => {
-    localStorage.setItem('hh_admin_settings', JSON.stringify(adminSettings));
-  }, [adminSettings]);
-  useEffect(() => {
-    localStorage.setItem('hh_market_prices', JSON.stringify(marketPrices));
-  }, [marketPrices]);
-  useEffect(() => {
-    localStorage.setItem('hh_cart', JSON.stringify(cart));
-  }, [cart]);
-  useEffect(() => {
-    localStorage.setItem('hh_users', JSON.stringify(users));
-  }, [users]);
-  useEffect(() => {
-    localStorage.setItem('hh_current_user', JSON.stringify(currentUser));
-  }, [currentUser]);
-  useEffect(() => {
-    localStorage.setItem('hh_farmer_settings', JSON.stringify(farmerSettings));
-  }, [farmerSettings]);
-  useEffect(() => {
-    localStorage.setItem('hh_buyer_profile', JSON.stringify(buyerProfile));
-  }, [buyerProfile]);
-  useEffect(() => {
-    localStorage.setItem('hh_buyer_settings', JSON.stringify(buyerSettings));
-  }, [buyerSettings]);
-  useEffect(() => {
-    localStorage.setItem('hh_bulk_orders', JSON.stringify(bulkOrders));
-  }, [bulkOrders]);
+    localStorage.setItem('hh_joined_groups', JSON.stringify(joinedGroups));
+  }, [joinedGroups]);
   useEffect(() => {
     localStorage.setItem('hh_recurring', JSON.stringify(recurringPurchases));
   }, [recurringPurchases]);
-  useEffect(() => {
-    localStorage.setItem('hh_wholesaler_profile', JSON.stringify(wholesalerProfile));
-  }, [wholesalerProfile]);
 
-  const showToast = (msg, kind = 'success') => {
-    setToast({ text: msg, kind });
-    setTimeout(() => setToast(null), 3800);
-  };
+  const applyHarvests = useCallback((rawHarvests) => {
+    const normalized = rawHarvests.map(normalizeHarvest);
+    setUpcomingHarvests(normalized);
+    setPreBookings(normalized.flatMap((h) => h.reservations || []));
+  }, []);
+
+  const loadPublicData = useCallback(async () => {
+    const [prodRes, groupRes, harvestRes, srvRes, priceRes, catRes] =
+      await Promise.allSettled([
+        api.products.list({ includeInactive: 'true' }),
+        api.groupPurchases.list(),
+        api.harvests.list(),
+        api.services.list(),
+        api.marketPrices.list(),
+        api.categories.list(),
+      ]);
+
+    if (prodRes.status === 'fulfilled') {
+      const list = (prodRes.value.products || []).map(withId);
+      setProducts(list);
+
+      // Populate featured farmers from active listings when logged out
+      setFarmers((prev) => {
+        if (prev.length > 0) return prev;
+        const map = new Map();
+        list.forEach((p) => {
+          const fid = p.farmerId || p.farmerName;
+          if (!map.has(fid)) {
+            map.set(fid, {
+              id: fid,
+              name: p.farmerName,
+              farmName: p.farmerName,
+              location: p.location,
+              verificationStatus: p.farmerVerification || 'Pending Verification',
+              mainCrops: [p.name],
+              image: FARMER_IMAGE_PRESETS[0].value,
+              bio: '',
+            });
+          }
+        });
+        return Array.from(map.values());
+      });
+    }
+
+    if (groupRes.status === 'fulfilled') {
+      setGroupBuys(
+        (groupRes.value.groupPurchases || []).map((g) => ({
+          ...withId(g),
+          participants: (g.participants || []).map(withId),
+        }))
+      );
+    }
+
+    if (harvestRes.status === 'fulfilled') {
+      applyHarvests(harvestRes.value.harvests || []);
+    }
+
+    if (srvRes.status === 'fulfilled') {
+      setServiceProviders((srvRes.value.services || []).map(withId));
+    }
+
+    if (priceRes.status === 'fulfilled') {
+      setMarketPrices((priceRes.value.marketPrices || []).map(withId));
+    }
+
+    if (catRes.status === 'fulfilled') {
+      const defaultNames = new Set(CATEGORIES.map((c) => c.name.toLowerCase()));
+      const extra = (catRes.value.categories || [])
+        .map((c) => c.name)
+        .filter((name) => !defaultNames.has(name.toLowerCase()));
+      setCustomCategories(extra);
+    }
+  }, [applyHarvests]);
+
+  const loadAuthenticatedData = useCallback(async (user) => {
+    if (!user) return;
+
+    const tasks = [api.orders.list(), api.bookings.list()];
+    const canSeeWholesale = [
+      'Farmer',
+      'Retailer/Wholesaler',
+      'Consumer/Buyer',
+      'Admin',
+    ].includes(user.role);
+
+    if (canSeeWholesale) {
+      tasks.push(api.wholesale.list());
+    }
+    if (user.role === 'Admin') {
+      tasks.push(api.admin.listUsers(), api.admin.listReviews());
+    }
+
+    const results = await Promise.allSettled(tasks);
+    let idx = 0;
+
+    const orderRes = results[idx++];
+    if (orderRes?.status === 'fulfilled') {
+      setOrders((orderRes.value.orders || []).map(normalizeOrder));
+    }
+
+    const bookingRes = results[idx++];
+    if (bookingRes?.status === 'fulfilled') {
+      setServiceBookings((bookingRes.value.bookings || []).map(normalizeBooking));
+    }
+
+    if (canSeeWholesale) {
+      const wsRes = results[idx++];
+      if (wsRes?.status === 'fulfilled') {
+        const wsList = (wsRes.value.wholesaleRequests || []).map(normalizeWholesale);
+        setWholesaleRequests(wsList);
+      }
+    }
+
+    if (user.role === 'Admin') {
+      const usersRes = results[idx++];
+      if (usersRes?.status === 'fulfilled') {
+        const allUsers = (usersRes.value.users || []).map(normalizeUser);
+        setUsers(allUsers);
+        setFarmers(
+          allUsers
+            .filter((u) => u.role === 'Farmer')
+            .map(normalizeFarmerFromUser)
+        );
+      }
+
+      const reviewsRes = results[idx++];
+      if (reviewsRes?.status === 'fulfilled') {
+        const allRevs = (reviewsRes.value.reviews || []).map(withId);
+        setReviews(allRevs.filter((r) => r.targetType === 'product'));
+        setServiceReviews(allRevs.filter((r) => r.targetType === 'service'));
+      }
+    } else if (user.role === 'Farmer') {
+      setFarmers([normalizeFarmerFromUser(user)]);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function bootstrap() {
+      setIsBootstrapping(true);
+      await loadPublicData();
+
+      if (getAuthToken()) {
+        try {
+          const meRes = await api.auth.me();
+          if (!cancelled && meRes?.user) {
+            const safeUser = normalizeUser(meRes.user);
+            setCurrentUser(safeUser);
+            await loadAuthenticatedData(safeUser);
+          }
+        } catch {
+          setAuthToken('');
+          if (!cancelled) setCurrentUser(null);
+        }
+      }
+
+      if (!cancelled) setIsBootstrapping(false);
+    }
+
+    bootstrap();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadPublicData, loadAuthenticatedData]);
+
+  const bulkOrders = extractBulkOrders(wholesaleRequests);
 
   const handleNavigate = (pageId) => {
-    if (pageId === 'buyer-dashboard') {
-      setBuyerDashInitialTab('overview');
-    }
-    if (pageId === 'group-buying') {
-      setSelectedGroupId(null);
-    }
-    if (pageId === 'pre-harvest') {
-      setSelectedHarvestId(null);
-    }
+    if (pageId === 'buyer-dashboard') setBuyerDashInitialTab('overview');
+    if (pageId === 'group-buying') setSelectedGroupId(null);
+    if (pageId === 'pre-harvest') setSelectedHarvestId(null);
     setActivePage(pageId);
   };
 
@@ -257,62 +438,62 @@ export default function App() {
     setActivePage('pre-harvest');
   };
 
-  const handleJoinGroupPool = (groupId, { buyerName, contact, quantity, location }) => {
-    const today = new Date().toISOString().slice(0, 10);
-    setGroupBuys((prev) =>
-      prev.map((gb) => {
-        if (gb.id !== groupId) return gb;
-        const nextJoined = Math.min(gb.requiredQty, gb.joinedQty + quantity);
-        const existingParticipants = gb.participants || [];
-        return {
-          ...gb,
-          joinedQty: nextJoined,
-          membersJoined: gb.membersJoined + 1,
-          participants: [
-            {
-              id: `pt-${Date.now()}`,
-              buyerName,
-              contact,
-              quantity,
-              location,
-              joinedAt: today,
-            },
-            ...existingParticipants,
-          ],
-        };
-      })
-    );
-    setJoinedGroups((prev) => (prev.includes(groupId) ? prev : [...prev, groupId]));
-    showToast(`Joined group pool with ${quantity} units.`);
+  const handleJoinGroupPool = async (groupId, { buyerName, contact, quantity, location }) => {
+    if (!currentUser) {
+      showToast('Please log in to join a group buying pool.', 'error');
+      setActivePage('login');
+      return;
+    }
+    try {
+      const res = await api.groupPurchases.join(groupId, {
+        buyerName: buyerName || currentUser.name,
+        contact,
+        quantity,
+        location,
+      });
+      const updated = {
+        ...withId(res.groupPurchase),
+        participants: (res.groupPurchase.participants || []).map(withId),
+      };
+      setGroupBuys((prev) => prev.map((gb) => (gb.id === groupId ? updated : gb)));
+      setJoinedGroups((prev) => (prev.includes(groupId) ? prev : [...prev, groupId]));
+      showToast(`Joined group pool with ${quantity} units.`);
+    } catch (err) {
+      showToast(err.message || 'Unable to join group pool.', 'error');
+    }
   };
 
-  const handleReserveHarvest = (harvest, { quantity, buyerName, contact, location }) => {
-    setUpcomingHarvests((prev) =>
-      prev.map((h) =>
-        h.id === harvest.id
-          ? {
-              ...h,
-              expectedQty: h.expectedQty || h.availableQty,
-              availableQty: Math.max(0, Number(h.availableQty) - quantity),
-            }
-          : h
-      )
-    );
-    const reservation = {
-      id: `RES-${String(Date.now()).slice(-6)}`,
-      harvestId: harvest.id,
-      crop: harvest.crop,
-      buyerName,
-      contact,
-      quantity,
-      unit: harvest.unit,
-      location,
-      estimatedTotal: quantity * Number(harvest.preBookPrice || 0),
-      status: 'Pending',
-    };
-    setPreBookings((prev) => [reservation, ...prev]);
-    showToast(`Reserved ${quantity} ${harvest.unit} of ${harvest.crop}.`);
-    return reservation;
+  const handleReserveHarvest = async (harvest, { quantity, buyerName, contact, location }) => {
+    if (!currentUser) {
+      showToast('Please log in to reserve upcoming harvests.', 'error');
+      setActivePage('login');
+      return null;
+    }
+    try {
+      const res = await api.harvests.reserve(harvest.id, {
+        quantity,
+        buyerName: buyerName || currentUser.name,
+        contact,
+        location,
+      });
+      const updatedHarvest = normalizeHarvest(res.harvest);
+      setUpcomingHarvests((prev) =>
+        prev.map((h) => (h.id === updatedHarvest.id ? updatedHarvest : h))
+      );
+      const createdRes = {
+        ...res.reservation,
+        rawId: res.reservation._id,
+        id: res.reservation.reservationCode || res.reservation._id,
+        harvestId: updatedHarvest.id,
+        crop: updatedHarvest.crop,
+      };
+      setPreBookings((prev) => [createdRes, ...prev]);
+      showToast(`Reserved ${quantity} ${harvest.unit} of ${harvest.crop}.`);
+      return createdRes;
+    } catch (err) {
+      showToast(err.message || 'Unable to reserve harvest.', 'error');
+      return null;
+    }
   };
 
   const handleOpenAuthPage = (mode) => {
@@ -336,17 +517,23 @@ export default function App() {
     setActivePage('marketplace');
   };
 
-  const handleViewProduct = (product) => {
+  const handleViewProduct = async (product) => {
     setSelectedProductId(product.id);
     setActivePage('product-details');
+    try {
+      const res = await api.products.getById(product.id);
+      if (Array.isArray(res.reviews)) {
+        setReviews((prev) => {
+          const others = prev.filter((r) => r.productId !== product.id);
+          return [...res.reviews.map(withId), ...others];
+        });
+      }
+    } catch {
+      // Keep cached product view if details refresh fails
+    }
   };
 
   const handleAddToCart = (product, qty = 1) => {
-    setProducts((prev) =>
-      prev.map((p) =>
-        p.id === product.id ? { ...p, cartAdds: (p.cartAdds || 0) + 1 } : p
-      )
-    );
     setCart((prev) => {
       const existing = prev.find((item) => item.id === product.id);
       if (existing) {
@@ -397,189 +584,131 @@ export default function App() {
     setCart((prev) => prev.filter((item) => item.id !== id));
   };
 
-  const handlePlaceOrder = ({
+  const handlePlaceOrder = async ({
     buyerName,
     buyerContact,
     deliveryAddress,
     deliveryCharge,
-    finalTotal,
     paymentMethod,
   }) => {
     if (cart.length === 0) return null;
+    if (!currentUser) {
+      const msg = 'Please log in before placing an order.';
+      showToast(msg, 'error');
+      return { error: msg };
+    }
 
-    const totalQty = cart.reduce((sum, item) => sum + item.qty, 0);
-    const productsSummary = cart.map((i) => `${i.name} (${i.qty} ${i.unit})`).join(', ');
-    const today = new Date().toISOString().slice(0, 10);
-    const isDemoPaid = paymentMethod === 'Demo UPI' || paymentMethod === 'Demo Card';
-    const txnRef = `TXN-HH-${String(Date.now()).slice(-8)}`;
+    try {
+      const res = await api.orders.create({
+        buyerName,
+        buyerContact,
+        deliveryAddress,
+        deliveryCharge,
+        paymentMethod,
+        items: cart.map((c) => ({
+          productId: c.id,
+          qty: c.qty,
+        })),
+      });
 
-    const newOrder = {
-      id: `ORD-${String(Date.now()).slice(-6)}`,
-      transactionRef: txnRef,
-      buyerName,
-      buyerContact,
-      deliveryAddress,
-      deliveryCharge,
-      paymentMethod,
-      items: cart.map((c) => ({
-        id: c.id,
-        name: c.name,
-        farmerName: c.farmerName,
-        image: c.images?.[0] || c.image,
-        qty: c.qty,
-        unit: c.unit,
-        price: c.price,
-      })),
-      productsSummary,
-      totalQty,
-      totalAmount: finalTotal,
-      paymentStatus: isDemoPaid ? 'Demo Paid' : 'Cash on Delivery',
-      deliveryStatus: 'Pending',
-      date: today,
-    };
+      const createdOrder = normalizeOrder(res.order);
+      setOrders((prev) => [createdOrder, ...prev]);
+      setCart([]);
 
-    setOrders((prev) => [newOrder, ...prev]);
-    setProducts((prev) =>
-      prev.map((p) => {
-        const cartItem = cart.find((c) => c.id === p.id);
-        if (!cartItem) return p;
-        return {
-          ...p,
-          availableQty: Math.max(0, Number(p.availableQty) - cartItem.qty),
-        };
-      })
-    );
-    setCart([]);
-    showToast(`Order ${newOrder.id} confirmed (${txnRef}).`);
-    return newOrder;
+      // Refresh product quantities from server
+      try {
+        const prodRes = await api.products.list({ includeInactive: 'true' });
+        setProducts((prodRes.products || []).map(withId));
+      } catch {
+        // Fallback local stock deduction if refresh fails
+        setProducts((prev) =>
+          prev.map((p) => {
+            const cartItem = cart.find((c) => c.id === p.id);
+            if (!cartItem) return p;
+            return { ...p, availableQty: Math.max(0, Number(p.availableQty) - cartItem.qty) };
+          })
+        );
+      }
+
+      showToast(`Order ${createdOrder.id} confirmed (${createdOrder.transactionRef}).`);
+      return createdOrder;
+    } catch (err) {
+      showToast(err.message || 'Unable to place order.', 'error');
+      return { error: err.message || 'Unable to place order.' };
+    }
   };
 
-  const handleLogin = ({ identifier, email, password, rememberMe, expectedRole }) => {
+  const handleLogin = async ({ identifier, email, password, rememberMe, expectedRole }) => {
     const rawId = (identifier || email || '').trim();
-    const digitsId = rawId.replace(/\D/g, '');
-    const match = users.find((u) => {
-      const emailMatch = u.email.toLowerCase() === rawId.toLowerCase();
-      const mobileDigits = (u.mobile || '').replace(/\D/g, '');
-      const mobileMatch = digitsId.length >= 10 && mobileDigits === digitsId;
-      return (emailMatch || mobileMatch) && u.password === password;
-    });
+    try {
+      const res = await api.auth.login({
+        identifier: rawId,
+        password,
+        expectedRole: expectedRole || null,
+      });
 
-    if (!match) {
+      if (rememberMe) {
+        localStorage.setItem('hh_remember_email', rawId);
+      } else {
+        localStorage.removeItem('hh_remember_email');
+      }
+
+      setAuthToken(res.token);
+      const signedInUser = normalizeUser(res.user);
+      setCurrentUser(signedInUser);
+      await loadAuthenticatedData(signedInUser);
+      showToast(`Welcome back, ${signedInUser.name}.`);
+      return { ok: true, user: signedInUser };
+    } catch (err) {
       return {
         ok: false,
-        error: 'Invalid credentials. Please check your email/mobile and password, or register a new account.',
+        error: err.message || 'Invalid credentials. Please try again.',
       };
     }
-
-    if (expectedRole && match.role !== expectedRole) {
-      return {
-        ok: false,
-        error: `This account is registered as "${match.role}", not "${expectedRole}".`,
-      };
-    }
-
-    if (match.accountStatus === 'Deactivated') {
-      return {
-        ok: false,
-        error: 'This account has been deactivated by an administrator.',
-      };
-    }
-
-    if (rememberMe) {
-      localStorage.setItem('hh_remember_email', rawId);
-    } else {
-      localStorage.removeItem('hh_remember_email');
-    }
-
-    const signedInUser = {
-      id: match.id,
-      name: match.name,
-      email: match.email,
-      mobile: match.mobile,
-      location: match.location,
-      role: match.role,
-    };
-    setCurrentUser(signedInUser);
-    showToast(`Welcome back, ${match.name}.`);
-    return { ok: true, user: signedInUser };
   };
 
-  const handleRegister = (form) => {
-    if (!PUBLIC_ACCOUNT_TYPES.includes(form.accountType)) {
+  const handleRegister = async (form) => {
+    try {
+      const res = await api.auth.register({
+        fullName: form.fullName,
+        email: form.email,
+        mobile: form.mobile,
+        location: form.location,
+        password: form.password,
+        accountType: form.accountType,
+        farmName: form.farmName,
+        farmLocation: form.farmLocation,
+        mainCrops: form.mainCrops,
+        farmSize: form.farmSize,
+        verificationDocName: form.verificationDocName,
+        businessName: form.businessName,
+        serviceCategories: form.serviceCategories,
+        serviceLocation: form.serviceLocation,
+        serviceDescription: form.serviceDescription,
+        equipmentOffered: form.equipmentOffered,
+      });
+
+      setAuthToken(res.token);
+      const createdUser = normalizeUser(res.user);
+      setCurrentUser(createdUser);
+      await Promise.all([loadPublicData(), loadAuthenticatedData(createdUser)]);
+      showToast(`Account created for ${createdUser.name}.`);
+      return { ok: true, user: createdUser };
+    } catch (err) {
       return {
         ok: false,
-        error: 'Selected account type is not eligible for public self-registration.',
+        error: err.message || 'Registration failed. Please review your details.',
       };
     }
-
-    const emailLower = form.email.trim().toLowerCase();
-    if (users.some((u) => u.email.toLowerCase() === emailLower)) {
-      return {
-        ok: false,
-        error: 'An account with this email already exists. Please login instead.',
-      };
-    }
-
-    const newUser = {
-      id: `usr-${Date.now()}`,
-      name: form.fullName.trim(),
-      email: form.email.trim(),
-      mobile: form.mobile.trim(),
-      location: form.location.trim(),
-      password: form.password,
-      role: form.accountType,
-      accountStatus: 'Active',
-    };
-
-    setUsers((prev) => [...prev, newUser]);
-    setCurrentUser({
-      id: newUser.id,
-      name: newUser.name,
-      email: newUser.email,
-      mobile: newUser.mobile,
-      location: newUser.location,
-      role: newUser.role,
-    });
-
-    if (form.accountType === 'Farmer') {
-      const farmerProfile = {
-        id: `farmer-${Date.now()}`,
-        name: newUser.name,
-        farmName: form.farmName.trim(),
-        location: form.farmLocation.trim(),
-        verificationStatus: 'Pending Verification',
-        submittedDocument: form.verificationDocName,
-        mainCrops: form.mainCrops
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean),
-        image: FARMER_IMAGE_PRESETS[0].value,
-        bio: `Farm Size: ${form.farmSize.trim()}`,
-      };
-      setFarmers((prev) => [farmerProfile, ...prev]);
-    }
-
-    if (form.accountType === 'Agricultural Service Provider') {
-      const newEntries = form.serviceCategories.map((catName, idx) => ({
-        id: `sp-${Date.now()}-${idx}`,
-        serviceCategory: catName,
-        serviceName: catName,
-        providerName: form.businessName.trim(),
-        rate: form.equipmentOffered.trim(),
-        location: form.serviceLocation.trim(),
-        description: form.serviceDescription.trim(),
-        verificationStatus: 'Pending Verification',
-        availability: 'Available',
-      }));
-      setServiceProviders((prev) => [...newEntries, ...prev]);
-    }
-
-    showToast(`Account created for ${newUser.name}.`);
-    return { ok: true };
   };
 
   const handleLogout = () => {
+    setAuthToken('');
     setCurrentUser(null);
+    setOrders([]);
+    setWholesaleRequests([]);
+    setUsers([]);
+    setServiceBookings([]);
     if (
       activePage === 'farmer-dashboard' ||
       activePage === 'buyer-dashboard' ||
@@ -592,80 +721,59 @@ export default function App() {
     showToast('Signed out.');
   };
 
-  const handleSubmitWholesalerQuotation = (rfqData) => {
-    const req = {
-      id: `wr-${Date.now()}`,
-      mode: 'rfq',
-      status: 'Negotiating',
-      ...rfqData,
-    };
-    setWholesaleRequests((prev) => [req, ...prev]);
-    showToast(`Quotation request submitted for ${req.productName}.`);
-  };
-
-  const handleUpdateNegotiation = (reqId, payload) => {
-    const target = wholesaleRequests.find((r) => r.id === reqId);
-    if (!target) return;
-
-    if (payload.action === 'accept') {
-      const agreedPrice = Number(target.targetPrice || target.farmerQuotation || 0);
-      const qty = Number(target.quantity || 1);
-      const newBulkOrder = {
-        id: `BLK-${String(Date.now()).slice(-6)}`,
-        productName: target.productName,
-        quantity: qty,
-        unit: target.unit,
-        unitPrice: agreedPrice,
-        totalAmount: agreedPrice * qty,
-        deliveryLocation: target.deliveryLocation || 'Wholesale Warehouse',
-        status: 'Processing',
-        date: new Date().toISOString().slice(0, 10),
-      };
-      setBulkOrders((prev) => [newBulkOrder, ...prev]);
-      setWholesaleRequests((prev) =>
-        prev.map((r) => (r.id === reqId ? { ...r, status: 'Accepted' } : r))
-      );
-      showToast(`Offer accepted! Bulk order ${newBulkOrder.id} created.`);
+  const handleSubmitWholesalerQuotation = async (rfqData) => {
+    if (!currentUser) {
+      showToast('Please log in to submit a wholesale quotation.', 'error');
       return;
     }
-
-    if (payload.action === 'reject') {
-      setWholesaleRequests((prev) =>
-        prev.map((r) => (r.id === reqId ? { ...r, status: 'Rejected' } : r))
-      );
-      showToast(`Offer rejected for ${target.productName}.`);
-      return;
-    }
-
-    if (payload.action === 'counteroffer') {
-      setWholesaleRequests((prev) =>
-        prev.map((r) =>
-          r.id === reqId
-            ? {
-                ...r,
-                targetPrice: payload.buyerOffer,
-                quantity: payload.quantity,
-                status: 'Negotiating',
-              }
-            : r
-        )
-      );
-      showToast(`Counteroffer submitted for ${target.productName}.`);
+    try {
+      const res = await api.wholesale.create({
+        mode: 'rfq',
+        ...rfqData,
+      });
+      const created = normalizeWholesale(res.wholesaleRequest);
+      setWholesaleRequests((prev) => [created, ...prev]);
+      showToast(`Quotation request submitted for ${created.productName}.`);
+    } catch (err) {
+      showToast(err.message || 'Failed to submit quotation.', 'error');
     }
   };
 
-  const handleUpdateBulkOrderStatus = (id, status) => {
-    setBulkOrders((prev) =>
-      prev.map((o) => (o.id === id ? { ...o, status } : o))
+  const handleUpdateNegotiation = async (reqId, payload) => {
+    try {
+      const res = await api.wholesale.negotiate(reqId, payload);
+      const updated = normalizeWholesale(res.wholesaleRequest);
+      setWholesaleRequests((prev) => prev.map((r) => (r.id === reqId ? updated : r)));
+
+      if (payload.action === 'accept') {
+        showToast(`Offer accepted! Bulk order ${updated.bulkOrder?.orderCode || ''} created.`);
+      } else if (payload.action === 'reject') {
+        showToast(`Offer rejected for ${updated.productName}.`);
+      } else {
+        showToast(`Counteroffer submitted for ${updated.productName}.`);
+      }
+    } catch (err) {
+      showToast(err.message || 'Failed to update negotiation.', 'error');
+    }
+  };
+
+  const handleUpdateBulkOrderStatus = async (bulkOrderId, status) => {
+    const matching = wholesaleRequests.find(
+      (w) => w.bulkOrder?.orderCode === bulkOrderId || w.id === bulkOrderId
     );
-    showToast(`Bulk order ${id} marked ${status}.`);
+    if (!matching) return;
+    try {
+      const res = await api.wholesale.updateBulkStatus(matching.id, status);
+      const updated = normalizeWholesale(res.wholesaleRequest);
+      setWholesaleRequests((prev) => prev.map((w) => (w.id === updated.id ? updated : w)));
+      showToast(`Bulk order ${bulkOrderId} marked ${status}.`);
+    } catch (err) {
+      showToast(err.message || 'Failed to update bulk order status.', 'error');
+    }
   };
 
   const handleAddRecurringPurchase = (data) => {
-    setRecurringPurchases((prev) => [
-      { id: `rec-${Date.now()}`, ...data },
-      ...prev,
-    ]);
+    setRecurringPurchases((prev) => [{ id: `rec-${Date.now()}`, ...data }, ...prev]);
     showToast(`Recurring schedule added for ${data.productName}.`);
   };
 
@@ -677,49 +785,84 @@ export default function App() {
     );
   };
 
-  const handleAddService = (srvData) => {
-    const newSrv = {
-      id: `sp-${Date.now()}`,
-      ...srvData,
-    };
-    setServiceProviders((prev) => [newSrv, ...prev]);
-    showToast(`Published service "${newSrv.serviceName || newSrv.serviceCategory}".`);
+  const handleAddService = async (srvData) => {
+    if (!currentUser) {
+      showToast('Please log in as a Service Provider to publish a service.', 'error');
+      return;
+    }
+    try {
+      const res = await api.services.create(srvData);
+      const created = withId(res.service);
+      setServiceProviders((prev) => [created, ...prev]);
+      showToast(`Published service "${created.serviceName || created.serviceCategory}".`);
+    } catch (err) {
+      showToast(err.message || 'Unable to publish service.', 'error');
+    }
   };
 
-  const handleToggleServiceAvailability = (id) => {
-    setServiceProviders((prev) =>
-      prev.map((s) =>
-        s.id === id
-          ? {
-              ...s,
-              availability: s.availability === 'Unavailable' ? 'Available' : 'Unavailable',
-            }
-          : s
-      )
-    );
+  const handleToggleServiceAvailability = async (id) => {
+    try {
+      const res = await api.services.toggleAvailability(id);
+      const updated = withId(res.service);
+      setServiceProviders((prev) => prev.map((s) => (s.id === id ? updated : s)));
+    } catch (err) {
+      showToast(err.message || 'Unable to update service availability.', 'error');
+    }
   };
 
-  const handleDeleteService = (id) => {
-    setServiceProviders((prev) => prev.filter((s) => s.id !== id));
-    showToast('Service removed.');
+  const handleDeleteService = async (id) => {
+    try {
+      await api.services.remove(id);
+      setServiceProviders((prev) => prev.filter((s) => s.id !== id));
+      showToast('Service removed.');
+    } catch (err) {
+      showToast(err.message || 'Unable to delete service.', 'error');
+    }
   };
 
-  const handleBookService = (bookingData) => {
-    const created = {
-      id: `SBK-${String(Date.now()).slice(-6)}`,
-      status: 'Pending',
-      ...bookingData,
-    };
-    setServiceBookings((prev) => [created, ...prev]);
-    showToast(`Booking ${created.id} submitted for ${created.serviceName}.`);
-    return created;
+  const handleBookService = async (bookingData) => {
+    if (!currentUser) {
+      showToast('Please log in to book agricultural services.', 'error');
+      setActivePage('login');
+      return null;
+    }
+    if (!bookingData.serviceId) {
+      showToast('Please select a listed service provider before booking.', 'error');
+      return null;
+    }
+    try {
+      const res = await api.bookings.create({
+        serviceId: bookingData.serviceId,
+        farmerName: bookingData.farmerName || currentUser.name,
+        contact: bookingData.contact,
+        location: bookingData.location,
+        date: bookingData.date,
+        notes: bookingData.requirements || bookingData.notes || '',
+        estimatedPrice: bookingData.estimatedPrice,
+      });
+      const created = normalizeBooking(res.booking);
+      setServiceBookings((prev) => [created, ...prev]);
+      showToast(`Booking ${created.id} submitted for ${created.serviceName}.`);
+      return created;
+    } catch (err) {
+      showToast(err.message || 'Unable to create booking.', 'error');
+      return null;
+    }
   };
 
-  const handleUpdateServiceBookingStatus = (id, status) => {
-    setServiceBookings((prev) =>
-      prev.map((b) => (b.id === id ? { ...b, status } : b))
-    );
-    showToast(`Booking ${id} marked ${status}.`);
+  const handleUpdateServiceBookingStatus = async (id, status) => {
+    const target = serviceBookings.find((b) => b.id === id || b.rawId === id);
+    const backendId = target?.rawId || id;
+    try {
+      const res = await api.bookings.updateStatus(backendId, status);
+      const updated = normalizeBooking(res.booking);
+      setServiceBookings((prev) =>
+        prev.map((b) => (b.id === id || b.rawId === backendId ? updated : b))
+      );
+      showToast(`Booking ${id} marked ${status}.`);
+    } catch (err) {
+      showToast(err.message || 'Unable to update booking status.', 'error');
+    }
   };
 
   const handleConvertRequestToBooking = (req) => {
@@ -740,168 +883,283 @@ export default function App() {
     showToast(`Accepted request from ${req.requesterName}.`);
   };
 
-  const handleAddServiceReview = (revData) => {
-    setServiceReviews((prev) => [
-      { id: `srev-${Date.now()}`, ...revData },
-      ...prev,
-    ]);
-    showToast('Service review submitted.');
+  const handleAddServiceReview = async (revData) => {
+    if (!currentUser) {
+      showToast('Please log in to submit a review.', 'error');
+      return;
+    }
+    const targetService =
+      serviceProviders.find((s) => s.id === revData.serviceId) ||
+      serviceProviders.find((s) => s.serviceName === revData.serviceName);
+    if (!targetService) return;
+
+    try {
+      const res = await api.services.addReview(targetService.id, {
+        rating: revData.rating,
+        comment: revData.comment,
+      });
+      setServiceReviews((prev) => [withId(res.review), ...prev]);
+      if (res.service) {
+        const updatedSrv = withId(res.service);
+        setServiceProviders((prev) =>
+          prev.map((s) => (s.id === updatedSrv.id ? updatedSrv : s))
+        );
+      }
+      showToast('Service review submitted.');
+    } catch (err) {
+      showToast(err.message || 'Failed to submit review.', 'error');
+    }
   };
 
   // Admin Management Handlers
-  const handleToggleUserStatus = (userId) => {
-    setUsers((prev) =>
-      prev.map((u) =>
-        u.id === userId
-          ? { ...u, accountStatus: u.accountStatus === 'Deactivated' ? 'Active' : 'Deactivated' }
-          : u
-      )
-    );
-    showToast('User account status updated.');
-  };
-
-  const handleVerifyFarmer = (farmerId, status) => {
-    setFarmers((prev) =>
-      prev.map((f) => (f.id === farmerId ? { ...f, verificationStatus: status } : f))
-    );
-    showToast(`Farmer verification set to ${status}.`);
-  };
-
-  const handleVerifyProvider = (providerId, status) => {
-    setServiceProviders((prev) =>
-      prev.map((p) => (p.id === providerId ? { ...p, verificationStatus: status } : p))
-    );
-    showToast(`Service provider verification set to ${status}.`);
-  };
-
-  const handleModerateProduct = (productId, moderationStatus) => {
-    setProducts((prev) =>
-      prev.map((p) => (p.id === productId ? { ...p, moderationStatus } : p))
-    );
-    showToast(`Product marked ${moderationStatus}.`);
-  };
-
-  const handleAddCategory = (name) => {
-    setCustomCategories((prev) => (prev.includes(name) ? prev : [...prev, name]));
-    showToast(`Category "${name}" added.`);
-  };
-
-  const handleRemoveGroupBuy = (id) => {
-    setGroupBuys((prev) => prev.filter((g) => g.id !== id));
-    showToast('Group buying pool removed.');
-  };
-
-  const handleRemoveReviewAdmin = (kind, id) => {
-    if (kind === 'service') {
-      setServiceReviews((prev) => prev.filter((r) => r.id !== id));
-    } else {
-      setReviews((prev) => prev.filter((r) => r.id !== id));
+  const handleToggleUserStatus = async (userId) => {
+    try {
+      const res = await api.admin.toggleUserStatus(userId);
+      const updated = normalizeUser(res.user);
+      setUsers((prev) => prev.map((u) => (u.id === userId ? updated : u)));
+      showToast('User account status updated.');
+    } catch (err) {
+      showToast(err.message || 'Failed to update user status.', 'error');
     }
-    showToast('Review removed.');
   };
 
-  const handleAddProductFromDashboard = (prodData) => {
-    const newProduct = {
-      id: `prod-${Date.now()}`,
-      ...prodData,
-      status: 'active',
-      minOrderQty: prodData.minOrderQty || 1,
-      createdAt: Date.now(),
-      cartAdds: 0,
-    };
-    setProducts((prev) => [newProduct, ...prev]);
-    showToast(`Published "${newProduct.name}".`);
+  const handleVerifyFarmer = async (farmerId, status) => {
+    const normalizedStatus = status === 'Verified Producer' ? 'Verified' : status;
+    try {
+      const res = await api.admin.verifyFarmer(farmerId, normalizedStatus);
+      const updated = normalizeFarmerFromUser(res.farmer);
+      setFarmers((prev) => prev.map((f) => (f.id === farmerId ? updated : f)));
+      showToast(`Farmer verification set to ${normalizedStatus}.`);
+    } catch (err) {
+      showToast(err.message || 'Failed to verify farmer.', 'error');
+    }
   };
 
-  const handleToggleProductStatus = (id) => {
-    setProducts((prev) =>
-      prev.map((p) =>
-        p.id === id ? { ...p, status: p.status === 'paused' ? 'active' : 'paused' } : p
-      )
-    );
+  const handleVerifyProvider = async (serviceOrProviderId, status) => {
+    const normalizedStatus = status === 'Verified Provider' ? 'Verified' : status;
+    const matchedService = serviceProviders.find((sp) => sp.id === serviceOrProviderId);
+    const providerUserId = matchedService?.providerId || serviceOrProviderId;
+    try {
+      await api.admin.verifyProvider(providerUserId, normalizedStatus);
+      setServiceProviders((prev) =>
+        prev.map((p) =>
+          p.providerId === providerUserId || p.id === serviceOrProviderId
+            ? { ...p, verificationStatus: normalizedStatus }
+            : p
+        )
+      );
+      showToast(`Service provider verification set to ${normalizedStatus}.`);
+    } catch (err) {
+      showToast(err.message || 'Failed to verify provider.', 'error');
+    }
   };
 
-  const handleDeleteProduct = (id) => {
-    setProducts((prev) => prev.filter((p) => p.id !== id));
-    showToast('Product removed.');
+  const handleModerateProduct = async (productId, moderationStatus) => {
+    try {
+      const res = await api.admin.moderateProduct(productId, moderationStatus);
+      const updated = withId(res.product);
+      setProducts((prev) => prev.map((p) => (p.id === productId ? updated : p)));
+      showToast(`Product marked ${moderationStatus}.`);
+    } catch (err) {
+      showToast(err.message || 'Failed to moderate product.', 'error');
+    }
   };
 
-  const handleAddHarvestFromDashboard = (harvestData) => {
-    const newHarvest = {
-      id: `uh-${Date.now()}`,
-      ...harvestData,
-    };
-    setUpcomingHarvests((prev) => [newHarvest, ...prev]);
-    showToast(`Added upcoming harvest for ${newHarvest.crop}.`);
+  const handleAddCategory = async (name) => {
+    try {
+      await api.categories.create({ name });
+      setCustomCategories((prev) => (prev.includes(name) ? prev : [...prev, name]));
+      showToast(`Category "${name}" added.`);
+    } catch (err) {
+      showToast(err.message || 'Failed to add category.', 'error');
+    }
   };
 
-  const handleToggleHarvestAvailability = (id) => {
-    setUpcomingHarvests((prev) =>
-      prev.map((h) =>
-        h.id === id
-          ? { ...h, availability: h.availability === 'Closed' ? 'Open' : 'Closed' }
-          : h
-      )
-    );
+  const handleRemoveGroupBuy = async (id) => {
+    try {
+      await api.groupPurchases.remove(id);
+      setGroupBuys((prev) => prev.filter((g) => g.id !== id));
+      showToast('Group buying pool removed.');
+    } catch (err) {
+      showToast(err.message || 'Failed to remove group buying pool.', 'error');
+    }
   };
 
-  const handleUpdateReservationStatus = (id, status) => {
-    setPreBookings((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, status } : r))
-    );
-    showToast(`Reservation marked ${status}.`);
-  };
-
-  const handleUpdateOrderStatus = (id, deliveryStatus, paymentStatus) => {
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === id
-          ? { ...o, deliveryStatus, paymentStatus: paymentStatus || o.paymentStatus }
-          : o
-      )
-    );
-    showToast(`Order ${id} marked ${deliveryStatus}.`);
-  };
-
-  const handleAddReview = (reviewData) => {
-    const newRev = {
-      id: `rev-${Date.now()}`,
-      ...reviewData,
-    };
-    setReviews((prev) => [newRev, ...prev]);
-    showToast('Review submitted.');
-  };
-
-  const handleSaveFarmerProfile = (updated) => {
-    setFarmers((prev) => {
-      if (prev.length === 0) {
-        return [
-          {
-            id: `farmer-${Date.now()}`,
-            ...updated,
-            verificationStatus: 'Pending Verification',
-            image: FARMER_IMAGE_PRESETS[0].value,
-          },
-        ];
+  const handleRemoveReviewAdmin = async (kind, id) => {
+    try {
+      await api.admin.removeReview(id);
+      if (kind === 'service') {
+        setServiceReviews((prev) => prev.filter((r) => r.id !== id));
+      } else {
+        setReviews((prev) => prev.filter((r) => r.id !== id));
       }
-      return [{ ...prev[0], ...updated }, ...prev.slice(1)];
-    });
-    showToast('Farmer profile updated.');
+      showToast('Review removed.');
+    } catch (err) {
+      showToast(err.message || 'Failed to remove review.', 'error');
+    }
   };
 
-  const handleActionSubmit = ({ type, item, defaultMode, form }) => {
+  const handleAddProductFromDashboard = async (prodData) => {
+    if (!currentUser) {
+      showToast('Please log in as a Farmer to publish a product.', 'error');
+      return;
+    }
+    try {
+      const res = await api.products.create(prodData);
+      const created = withId(res.product);
+      setProducts((prev) => [created, ...prev]);
+      showToast(`Published "${created.name}".`);
+    } catch (err) {
+      showToast(err.message || 'Failed to publish product.', 'error');
+    }
+  };
+
+  const handleToggleProductStatus = async (id) => {
+    try {
+      const res = await api.products.toggleStatus(id);
+      const updated = withId(res.product);
+      setProducts((prev) => prev.map((p) => (p.id === id ? updated : p)));
+    } catch (err) {
+      showToast(err.message || 'Failed to update product status.', 'error');
+    }
+  };
+
+  const handleDeleteProduct = async (id) => {
+    try {
+      await api.products.remove(id);
+      setProducts((prev) => prev.filter((p) => p.id !== id));
+      showToast('Product removed.');
+    } catch (err) {
+      showToast(err.message || 'Failed to remove product.', 'error');
+    }
+  };
+
+  const handleAddHarvestFromDashboard = async (harvestData) => {
+    if (!currentUser) {
+      showToast('Please log in as a Farmer to add an upcoming harvest.', 'error');
+      return;
+    }
+    try {
+      const res = await api.harvests.create(harvestData);
+      const created = normalizeHarvest(res.harvest);
+      setUpcomingHarvests((prev) => [created, ...prev]);
+      showToast(`Added upcoming harvest for ${created.crop}.`);
+    } catch (err) {
+      showToast(err.message || 'Failed to add harvest.', 'error');
+    }
+  };
+
+  const handleToggleHarvestAvailability = async (id) => {
+    try {
+      const res = await api.harvests.toggleAvailability(id);
+      const updated = normalizeHarvest(res.harvest);
+      setUpcomingHarvests((prev) => prev.map((h) => (h.id === id ? updated : h)));
+    } catch (err) {
+      showToast(err.message || 'Failed to update harvest availability.', 'error');
+    }
+  };
+
+  const handleUpdateReservationStatus = async (resId, status) => {
+    const target = preBookings.find((r) => r.id === resId || r.rawId === resId);
+    if (!target) return;
+    try {
+      const res = await api.harvests.updateReservationStatus(
+        target.harvestId,
+        target.rawId || resId,
+        status
+      );
+      const updatedHarvest = normalizeHarvest(res.harvest);
+      setUpcomingHarvests((prev) =>
+        prev.map((h) => (h.id === updatedHarvest.id ? updatedHarvest : h))
+      );
+      setPreBookings((prev) =>
+        prev.map((r) => (r.id === resId || r.rawId === target.rawId ? { ...r, status } : r))
+      );
+      showToast(`Reservation marked ${status}.`);
+    } catch (err) {
+      showToast(err.message || 'Failed to update reservation.', 'error');
+    }
+  };
+
+  const handleUpdateOrderStatus = async (id, deliveryStatus, paymentStatus) => {
+    const target = orders.find((o) => o.id === id || o.rawId === id);
+    const backendId = target?.rawId || id;
+    const mappedPayment =
+      paymentStatus === 'Demo Paid' || paymentStatus === 'Paid'
+        ? 'paid'
+        : paymentStatus === 'Failed'
+          ? 'failed'
+          : paymentStatus;
+
+    try {
+      const res = await api.orders.updateStatus(backendId, {
+        deliveryStatus,
+        ...(mappedPayment ? { paymentStatus: mappedPayment } : {}),
+      });
+      const updated = normalizeOrder(res.order);
+      setOrders((prev) =>
+        prev.map((o) => (o.id === id || o.rawId === backendId ? updated : o))
+      );
+      showToast(`Order ${id} marked ${deliveryStatus}.`);
+    } catch (err) {
+      showToast(err.message || 'Failed to update order status.', 'error');
+    }
+  };
+
+  const handleAddReview = async (reviewData) => {
+    if (!currentUser) {
+      showToast('Please log in to submit a product review.', 'error');
+      return;
+    }
+    const productId = reviewData.productId || selectedProductId;
+    if (!productId) return;
+
+    try {
+      const res = await api.products.addReview(productId, {
+        rating: reviewData.rating,
+        comment: reviewData.comment,
+      });
+      setReviews((prev) => [withId(res.review), ...prev]);
+      showToast('Review submitted.');
+    } catch (err) {
+      showToast(err.message || 'Failed to submit review.', 'error');
+    }
+  };
+
+  const handleSaveFarmerProfile = async (updated) => {
+    if (!currentUser) return;
+    try {
+      const res = await api.auth.updateProfile({
+        name: updated.name,
+        farmName: updated.farmName,
+        farmLocation: updated.location,
+        mainCrops: updated.mainCrops,
+        bio: updated.bio,
+      });
+      const safe = normalizeUser(res.user);
+      setCurrentUser(safe);
+      setFarmers([normalizeFarmerFromUser(safe)]);
+      showToast('Farmer profile updated.');
+    } catch (err) {
+      showToast(err.message || 'Failed to update profile.', 'error');
+    }
+  };
+
+  const handleActionSubmit = async ({ type, item, defaultMode, form }) => {
     if (type === 'add-product') {
+      if (!currentUser) {
+        showToast('Please log in as a Farmer to publish a product.', 'error');
+        return;
+      }
       const gallery =
         form.images && form.images.length > 0
           ? Array.from(new Set([form.image, ...form.images]))
           : [form.image];
 
-      const newProduct = {
-        id: `prod-${Date.now()}`,
+      await handleAddProductFromDashboard({
         name: form.productName.trim(),
         category: form.category,
         farmerName: form.farmerName.trim(),
-        farmerVerification: form.farmerVerification,
         location: form.location.trim(),
         harvestDate: form.harvestDate,
         price: Number(form.price),
@@ -915,12 +1173,7 @@ export default function App() {
         image: gallery[0],
         images: gallery,
         description: form.description.trim(),
-        status: 'active',
-        createdAt: Date.now(),
-        cartAdds: 0,
-      };
-      setProducts((prev) => [newProduct, ...prev]);
-      showToast(`Published "${newProduct.name}" to HarvestHub.`);
+      });
       return;
     }
 
@@ -944,29 +1197,36 @@ export default function App() {
     }
 
     if (type === 'add-group') {
-      const newGroup = {
-        id: `gb-${Date.now()}`,
-        title: form.title.trim(),
-        category: form.category,
-        farmerName: form.farmerName.trim(),
-        location: form.location.trim(),
-        requiredQty: Number(form.requiredQty),
-        joinedQty: 0,
-        unit: form.unit,
-        groupPrice: Number(form.groupPrice),
-        closingDate: form.closingDate || '',
-        image: form.image,
-        membersJoined: 0,
-        participants: [],
-      };
-      setGroupBuys((prev) => [newGroup, ...prev]);
-      showToast(`Created group buying pool "${newGroup.title}".`);
+      if (!currentUser) {
+        showToast('Please log in to create a group buying pool.', 'error');
+        return;
+      }
+      try {
+        const res = await api.groupPurchases.create({
+          title: form.title.trim(),
+          category: form.category,
+          farmerName: form.farmerName.trim(),
+          location: form.location.trim(),
+          requiredQty: Number(form.requiredQty),
+          unit: form.unit,
+          groupPrice: Number(form.groupPrice),
+          closingDate: form.closingDate || '',
+          image: form.image,
+        });
+        const created = {
+          ...withId(res.groupPurchase),
+          participants: [],
+        };
+        setGroupBuys((prev) => [created, ...prev]);
+        showToast(`Created group buying pool "${created.title}".`);
+      } catch (err) {
+        showToast(err.message || 'Unable to create group buying pool.', 'error');
+      }
       return;
     }
 
     if (type === 'add-harvest') {
-      const newHarvest = {
-        id: `uh-${Date.now()}`,
+      await handleAddHarvestFromDashboard({
         crop: form.crop.trim(),
         farmerName: form.farmerName.trim(),
         location: form.location.trim(),
@@ -977,35 +1237,39 @@ export default function App() {
         preBookPrice: Number(form.preBookPrice),
         availability: 'Open',
         image: form.image,
-      };
-      setUpcomingHarvests((prev) => [newHarvest, ...prev]);
-      showToast(`Scheduled upcoming harvest for ${newHarvest.crop}.`);
+      });
       return;
     }
 
     if (type === 'add-price') {
-      const newPrice = {
-        id: `mp-${Date.now()}`,
-        commodity: form.commodity.trim(),
-        category: form.category,
-        location: form.location.trim(),
-        market: form.market.trim(),
-        farmPrice: Number(form.farmPrice),
-        mandiAvg: Number(form.mandiAvg),
-        unit: form.unit,
-        dataSource: form.dataSource.trim(),
-        dataType: form.dataType,
-        lastUpdated: form.lastUpdated,
-      };
-      setMarketPrices((prev) => [newPrice, ...prev]);
-      showToast(`Recorded market price for ${newPrice.commodity}.`);
+      if (!currentUser) {
+        showToast('Please log in to publish a market price entry.', 'error');
+        return;
+      }
+      try {
+        const res = await api.marketPrices.create({
+          commodity: form.commodity.trim(),
+          category: form.category,
+          location: form.location.trim(),
+          market: form.market.trim(),
+          farmPrice: Number(form.farmPrice),
+          mandiAvg: Number(form.mandiAvg),
+          unit: form.unit,
+          dataSource: form.dataSource.trim(),
+          dataType: form.dataType,
+          lastUpdated: form.lastUpdated,
+        });
+        setMarketPrices((prev) => [withId(res.marketPrice), ...prev]);
+        showToast(`Recorded market price for ${res.marketPrice.commodity}.`);
+      } catch (err) {
+        showToast(err.message || 'Unable to record market price.', 'error');
+      }
       return;
     }
 
     if (type === 'add-service-provider') {
       const parsedNum = Number(String(form.rate).replace(/[^\d.]/g, '')) || 0;
-      const newProvider = {
-        id: `sp-${Date.now()}`,
+      await handleAddService({
         serviceCategory: form.serviceCategory,
         serviceName: (form.serviceName || form.serviceCategory).trim(),
         providerName: form.providerName.trim(),
@@ -1014,37 +1278,43 @@ export default function App() {
         location: form.location.trim(),
         equipment: form.equipment.trim(),
         description: form.notes.trim(),
-        availability: 'Available',
-      };
-      setServiceProviders((prev) => [newProvider, ...prev]);
-      showToast(`Published "${newProvider.serviceName}" under ${newProvider.serviceCategory}.`);
+      });
       return;
     }
 
     if (type === 'wholesale') {
-      const req = {
-        id: `wr-${Date.now()}`,
-        mode: defaultMode || 'rfq',
-        buyerName: form.name.trim(),
-        contact: form.contact.trim(),
-        productName: (form.productName || item?.name || '').trim(),
-        quantity: Number(form.quantity),
-        unit: item?.unit || 'kg',
-        targetPrice: form.targetPrice ? Number(form.targetPrice) : null,
-        notes: form.notes.trim(),
-      };
-      setWholesaleRequests((prev) => [req, ...prev]);
-      showToast(
-        req.mode === 'negotiate'
-          ? `Price negotiation submitted for ${req.productName}.`
-          : `Quotation request submitted for ${req.productName}.`
-      );
+      if (!currentUser) {
+        showToast('Please log in to submit wholesale requests.', 'error');
+        return;
+      }
+      try {
+        const res = await api.wholesale.create({
+          mode: defaultMode || 'rfq',
+          buyerName: form.name.trim(),
+          contact: form.contact.trim(),
+          productId: item?.id || null,
+          productName: (form.productName || item?.name || '').trim(),
+          quantity: Number(form.quantity),
+          unit: item?.unit || 'kg',
+          targetPrice: form.targetPrice ? Number(form.targetPrice) : null,
+          notes: form.notes.trim(),
+        });
+        const created = normalizeWholesale(res.wholesaleRequest);
+        setWholesaleRequests((prev) => [created, ...prev]);
+        showToast(
+          created.mode === 'negotiate'
+            ? `Price negotiation submitted for ${created.productName}.`
+            : `Quotation request submitted for ${created.productName}.`
+        );
+      } catch (err) {
+        showToast(err.message || 'Unable to submit wholesale request.', 'error');
+      }
       return;
     }
 
     if (type === 'group' && item) {
       const addQty = Number(form.quantity) || 1;
-      handleJoinGroupPool(item.id, {
+      await handleJoinGroupPool(item.id, {
         buyerName: form.name.trim(),
         contact: form.contact.trim(),
         quantity: addQty,
@@ -1055,7 +1325,7 @@ export default function App() {
 
     if (type === 'prebook' && item) {
       const bookQty = Number(form.quantity) || 1;
-      handleReserveHarvest(item, {
+      await handleReserveHarvest(item, {
         quantity: bookQty,
         buyerName: form.name.trim(),
         contact: form.contact.trim(),
@@ -1281,6 +1551,25 @@ export default function App() {
         currentUser={currentUser}
         onLogout={handleLogout}
       />
+
+      {isBootstrapping && (
+        <div
+          style={{
+            background: 'var(--green-50)',
+            borderBottom: '1px solid var(--border-green)',
+            padding: '0.4rem 1rem',
+            fontSize: '0.82rem',
+            color: 'var(--forest-900)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '0.5rem',
+          }}
+        >
+          <Loader2 size={14} className="spin" />
+          <span>Syncing HarvestHub marketplace data...</span>
+        </div>
+      )}
 
       <div style={{ flex: 1 }}>
         {activePage === 'home' && (

@@ -172,7 +172,7 @@ export default function BuyerDashboard({
     setConfirmedPayment(null);
   };
 
-  const handleCheckoutSubmit = (e) => {
+  const handleCheckoutSubmit = async (e) => {
     e.preventDefault();
     setCheckoutError('');
 
@@ -194,7 +194,7 @@ export default function BuyerDashboard({
 
     const formattedAddress = `${address.fullName.trim()}, ${address.street.trim()}, ${address.city.trim()}${address.state.trim() ? `, ${address.state.trim()}` : ''} - ${address.pin.trim()} (${address.mobile.trim()})`;
 
-    const result = onPlaceOrder({
+    const result = await onPlaceOrder({
       buyerName: address.fullName.trim(),
       buyerContact: address.mobile.trim(),
       deliveryAddress: formattedAddress,
@@ -203,9 +203,11 @@ export default function BuyerDashboard({
       paymentMethod,
     });
 
-    if (result) {
+    if (result && !result.error) {
       setConfirmedPayment(result);
       setTrackingOrderId(result.id);
+    } else if (result?.error) {
+      setCheckoutError(result.error);
     }
   };
 

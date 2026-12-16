@@ -47,18 +47,20 @@ export default function PreHarvestPage({
     const isClosed = selectedHarvest.availability === 'Closed' || availableQty <= 0;
     const cropReservations = preBookings.filter((pb) => pb.harvestId === selectedHarvest.id || pb.crop === selectedHarvest.crop);
 
-    const handleReserveSubmit = (e) => {
+    const handleReserveSubmit = async (e) => {
       e.preventDefault();
       if (isClosed || qty <= 0) return;
       const clamped = Math.min(availableQty, qty);
-      const reservation = onReserveHarvest(selectedHarvest, {
+      const reservation = await onReserveHarvest(selectedHarvest, {
         quantity: clamped,
         buyerName: buyerForm.buyerName.trim(),
         contact: buyerForm.contact.trim(),
         location: buyerForm.location.trim(),
       });
-      setConfirmedReservation(reservation);
-      setBuyerForm({ buyerName: '', contact: '', location: '' });
+      if (reservation) {
+        setConfirmedReservation(reservation);
+        setBuyerForm({ buyerName: '', contact: '', location: '' });
+      }
     };
 
     return (

@@ -1,0 +1,17 @@
+{
+  "name": "harvesthub-workspace",
+  "version": "1.0.0",
+  "private": true,
+  "description": "HarvestHub agricultural marketplace monorepo workspace",
+  "scripts": {
+    "dev": "concurrently -n BACKEND,FRONTEND -c green,cyan \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\"",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "seed": "npm --prefix backend run seed",
+    "test": "npm --prefix backend test"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

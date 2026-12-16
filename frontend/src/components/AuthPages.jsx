@@ -85,7 +85,7 @@ export function LoginPage({ onLogin, onNavigate }) {
   const [successMsg, setSuccessMsg] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  const handleLoginSubmit = (e) => {
+  const handleLoginSubmit = async (e) => {
     e.preventDefault();
     const nextErrors = {};
     const val = identifier.trim();
@@ -101,21 +101,22 @@ export function LoginPage({ onLogin, onNavigate }) {
     if (Object.keys(nextErrors).length > 0) return;
 
     setIsLoading(true);
-    setTimeout(() => {
-      const result = onLogin({
+    try {
+      const result = await onLogin({
         identifier: val,
         password,
         rememberMe,
         expectedRole: loginRole === 'All Accounts' ? null : loginRole,
       });
-      setIsLoading(false);
-      if (!result.ok) {
-        setFormError(result.error);
+      if (!result?.ok) {
+        setFormError(result?.error || 'Sign in failed.');
         return;
       }
       setSuccessMsg(`Signed in as ${result.user?.name || val}. Returning to HarvestHub...`);
-      setTimeout(() => onNavigate('home'), 500);
-    }, 350);
+      setTimeout(() => onNavigate('home'), 400);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleForgotSubmit = (e) => {
@@ -524,7 +525,7 @@ export function RegisterPage({ defaultAccountType = 'Consumer/Buyer', onRegister
     return e;
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     const nextErrors = validate();
     setErrors(nextErrors);
@@ -537,16 +538,17 @@ export function RegisterPage({ defaultAccountType = 'Consumer/Buyer', onRegister
     }
 
     setIsLoading(true);
-    setTimeout(() => {
-      const result = onRegister(form);
-      setIsLoading(false);
-      if (!result.ok) {
-        setFormError(result.error);
+    try {
+      const result = await onRegister(form);
+      if (!result?.ok) {
+        setFormError(result?.error || 'Registration failed.');
         return;
       }
       setSuccessMsg(`Account created for ${form.fullName.trim()} (${form.accountType}). Redirecting...`);
-      setTimeout(() => onNavigate('home'), 750);
-    }, 500);
+      setTimeout(() => onNavigate('home'), 500);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
