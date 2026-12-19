@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import DashboardLayout from './DashboardLayout';
 import ConfirmDialog from './ConfirmDialog';
+import { getWholesalePrice, getWholesaleMinQty } from '../data/marketplaceData';
 
 const SIDEBAR_ITEMS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -119,8 +120,8 @@ export default function WholesalerDashboard({
       productId: product.id,
       customProductName: product.name,
       unit: product.unit,
-      quantity: String(Math.max(Number(product.minOrderQty || 1), 50)),
-      targetPrice: String(product.wholesaleRate || product.price || ''),
+      quantity: String(getWholesaleMinQty(product)),
+      targetPrice: String(getWholesalePrice(product) || ''),
     }));
     setActiveTab('request-quotations');
   };
@@ -135,7 +136,7 @@ export default function WholesalerDashboard({
       productName,
       farmerName: matchedProd?.farmerName || 'Verified Producers',
       farmerQuotation: matchedProd
-        ? Number(matchedProd.wholesaleRate || matchedProd.price)
+        ? getWholesalePrice(matchedProd)
         : Number(rfqForm.targetPrice || 0),
       quantity: Number(rfqForm.quantity),
       unit: matchedProd?.unit || rfqForm.unit,
@@ -384,7 +385,8 @@ export default function WholesalerDashboard({
               ) : (
                 <div className="products-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))' }}>
                   {products.map((prod) => {
-                    const minBulkQty = Math.max(Number(prod.minOrderQty || 1), 25);
+                    const minBulkQty = getWholesaleMinQty(prod);
+                    const wholesalePrice = getWholesalePrice(prod);
                     return (
                       <article key={prod.id} className="card product-card">
                         <div className="product-card__media">
@@ -419,16 +421,10 @@ export default function WholesalerDashboard({
                               <span>Min Bulk Quantity:</span>
                               <strong className="tabular-nums">{minBulkQty} {prod.unit}</strong>
                             </div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                              <span>Price per Unit:</span>
-                              <strong className="tabular-nums">₹{Number(prod.price).toLocaleString('en-IN')}/{prod.unit}</strong>
-                            </div>
                             <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--green-600)' }}>
-                              <span>Bulk Price Info:</span>
+                              <span>Wholesale Price:</span>
                               <strong className="tabular-nums">
-                                {prod.wholesaleRate
-                                  ? `₹${Number(prod.wholesaleRate).toLocaleString('en-IN')}/${prod.unit}`
-                                  : 'Negotiable via RFQ'}
+                                ₹{wholesalePrice.toLocaleString('en-IN')}/{prod.unit}
                               </strong>
                             </div>
                           </div>

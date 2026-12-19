@@ -138,3 +138,49 @@ export const FARMER_IMAGE_PRESETS = [
   { label: 'Orchard Grower Portrait', value: '/images/farmer-2.jpg' },
   { label: 'Grain Field Portrait', value: '/images/farmer-3.jpg' },
 ];
+
+export function getWholesalePrice(product) {
+  const retail = Number(product?.price || 0);
+  const explicit = Number(product?.wholesaleRate);
+  if (Number.isFinite(explicit) && explicit > 0) return explicit;
+  return retail > 0 ? Math.max(1, Math.round(retail * 0.85 * 100) / 100) : 0;
+}
+
+export function getBuyerUnitPrice(product, isWholesaler = false) {
+  return isWholesaler ? getWholesalePrice(product) : Number(product?.price || 0);
+}
+
+export function getWholesaleMinQty(product) {
+  const retailMin = Math.max(1, Number(product?.minOrderQty || 1));
+  const explicit = Number(product?.minBulkQty);
+  const targetMin = Number.isFinite(explicit) && explicit > 0 ? explicit : Math.max(10, retailMin * 5);
+  const avail = Number(product?.availableQty);
+  if (Number.isFinite(avail) && avail > 0 && avail < targetMin) {
+    return Math.max(1, avail);
+  }
+  return targetMin;
+}
+
+export function getBuyerMinQty(product, isWholesaler = false) {
+  return isWholesaler
+    ? getWholesaleMinQty(product)
+    : Math.max(1, Number(product?.minOrderQty || 1));
+}
+
+export function isNearbyLocation(serviceLocation, customerLocation) {
+  const svc = String(serviceLocation || '').trim().toLowerCase();
+  const cust = String(customerLocation || '').trim().toLowerCase();
+  if (!cust || !svc) return false;
+  if (svc.includes(cust) || cust.includes(svc)) return true;
+  const svcPrimary = svc.split(',')[0].trim();
+  const custPrimary = cust.split(',')[0].trim();
+  if (
+    svcPrimary &&
+    custPrimary &&
+    (svcPrimary.includes(custPrimary) || custPrimary.includes(svcPrimary))
+  ) {
+    return true;
+  }
+  const custTokens = custPrimary.split(/\s+/).filter((t) => t.length >= 3);
+  return custTokens.some((token) => svc.includes(token));
+}

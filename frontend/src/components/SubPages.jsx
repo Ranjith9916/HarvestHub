@@ -5,8 +5,9 @@ import {
   Handshake,
   Plus,
 } from 'lucide-react';
+import { getWholesalePrice, getWholesaleMinQty } from '../data/marketplaceData';
 
-export function WholesalePage({ products, wholesaleRequests, onOpenModal }) {
+export function WholesalePage({ products, wholesaleRequests, onOpenModal, canListProduct = false }) {
   return (
     <main>
       <section className="page-banner">
@@ -69,16 +70,20 @@ export function WholesalePage({ products, wholesaleRequests, onOpenModal }) {
             <div className="empty-state" style={{ marginBottom: '2rem' }}>
               <h3 className="empty-state__title">No wholesale lots listed yet</h3>
               <p className="empty-state__desc">
-                List a product in the marketplace or submit a custom wholesale quotation request.
+                {canListProduct
+                  ? 'List a product in the marketplace or submit a custom wholesale quotation request.'
+                  : 'Submit a custom wholesale quotation request and verified farmers will respond with bulk pricing.'}
               </p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => onOpenModal({ type: 'add-product' })}
-              >
-                <Plus size={16} />
-                List Wholesale Product
-              </button>
+              {canListProduct && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => onOpenModal({ type: 'add-product' })}
+                >
+                  <Plus size={16} />
+                  List Wholesale Product
+                </button>
+              )}
             </div>
           ) : (
             <div className="price-table-wrap" style={{ marginBottom: '2rem' }}>
@@ -88,7 +93,7 @@ export function WholesalePage({ products, wholesaleRequests, onOpenModal }) {
                     <th>Product &amp; Grade</th>
                     <th>Farmer / Location</th>
                     <th>Available Stock</th>
-                    <th>Price</th>
+                    <th>Wholesale Price</th>
                     <th>Actions</th>
                   </tr>
                 </thead>
@@ -104,10 +109,13 @@ export function WholesalePage({ products, wholesaleRequests, onOpenModal }) {
                         <div style={{ fontSize: '0.8rem', color: 'var(--ink-600)' }}>{prod.location}</div>
                       </td>
                       <td className="tabular-nums" style={{ fontWeight: 700 }}>
-                        {Number(prod.availableQty).toLocaleString('en-IN')} {prod.unit}
+                        <div>{Number(prod.availableQty).toLocaleString('en-IN')} {prod.unit}</div>
+                        <div style={{ fontSize: '0.76rem', color: 'var(--ink-600)', fontWeight: 500 }}>
+                          Min Bulk: {getWholesaleMinQty(prod)} {prod.unit}
+                        </div>
                       </td>
                       <td className="tabular-nums" style={{ fontWeight: 700, color: 'var(--green-600)' }}>
-                        ₹{Number(prod.wholesaleRate || prod.price).toLocaleString('en-IN')} / {prod.unit}
+                        ₹{getWholesalePrice(prod).toLocaleString('en-IN')} / {prod.unit}
                       </td>
                       <td>
                         <div style={{ display: 'flex', gap: '0.45rem' }}>

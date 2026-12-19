@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState } from 'react';
 import {
   Leaf,
   Search,
@@ -8,7 +8,7 @@ import {
   LogOut,
   User,
   LayoutDashboard,
-  ChevronDown,
+  Package,
 } from 'lucide-react';
 
 const NAV_ITEMS = [
@@ -26,6 +26,7 @@ const ROLE_DASHBOARD_TARGET = {
   'Consumer/Buyer': { id: 'buyer-dashboard', label: 'Buyer Dashboard' },
   'Retailer/Wholesaler': { id: 'wholesaler-dashboard', label: 'Wholesaler Dashboard' },
   'Agricultural Service Provider': { id: 'service-provider-dashboard', label: 'Provider Dashboard' },
+  Admin: { id: 'admin-dashboard', label: 'Admin Dashboard' },
 };
 
 export default function Navbar({
@@ -35,37 +36,17 @@ export default function Navbar({
   onSearchChange,
   onSearchSubmit,
   cartCount,
+  orderCount = 0,
   onOpenCart,
   onOpenAuth,
   currentUser,
   onLogout,
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [dashMenuOpen, setDashMenuOpen] = useState(false);
-  const dashMenuRef = useRef(null);
-
-  useEffect(() => {
-    if (!dashMenuOpen) return undefined;
-    const handleClickOutside = (e) => {
-      if (dashMenuRef.current && !dashMenuRef.current.contains(e.target)) {
-        setDashMenuOpen(false);
-      }
-    };
-    const handleKey = (e) => {
-      if (e.key === 'Escape') setDashMenuOpen(false);
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    window.addEventListener('keydown', handleKey);
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      window.removeEventListener('keydown', handleKey);
-    };
-  }, [dashMenuOpen]);
 
   const handleNavClick = (pageId) => {
     onNavigate(pageId);
     setMobileOpen(false);
-    setDashMenuOpen(false);
   };
 
   const handleFormSubmit = (e) => {
@@ -134,8 +115,8 @@ export default function Navbar({
               <Search size={18} />
             </button>
 
-            {/* Dashboards: show only signed-in user's role dashboard when logged in */}
-            {currentUser && ROLE_DASHBOARD_TARGET[currentUser.role] ? (
+            {/* Show only the signed-in user's role dashboard button */}
+            {currentUser && ROLE_DASHBOARD_TARGET[currentUser.role] && (
               <div className="nav-auth-desktop">
                 <button
                   type="button"
@@ -145,80 +126,6 @@ export default function Navbar({
                   <LayoutDashboard size={14} />
                   {ROLE_DASHBOARD_TARGET[currentUser.role].label}
                 </button>
-              </div>
-            ) : (
-              <div className="nav-auth-desktop" style={{ position: 'relative' }} ref={dashMenuRef}>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setDashMenuOpen((prev) => !prev)}
-                  aria-expanded={dashMenuOpen}
-                  aria-haspopup="menu"
-                >
-                  <LayoutDashboard size={14} />
-                  Dashboards
-                  <ChevronDown size={14} />
-                </button>
-
-                {dashMenuOpen && (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      right: 0,
-                      top: 'calc(100% + 8px)',
-                      width: 245,
-                      background: 'var(--white)',
-                      border: '1px solid var(--border-soft)',
-                      borderRadius: 'var(--radius-md)',
-                      boxShadow: 'var(--shadow-lg)',
-                      padding: '0.4rem',
-                      display: 'grid',
-                      gap: '0.2rem',
-                      zIndex: 90,
-                    }}
-                  >
-                    <button
-                      type="button"
-                      className="nav-link"
-                      style={{ textAlign: 'left', width: '100%' }}
-                      onClick={() => handleNavClick('farmer-dashboard')}
-                    >
-                      Farmer Dashboard
-                    </button>
-                    <button
-                      type="button"
-                      className="nav-link"
-                      style={{ textAlign: 'left', width: '100%' }}
-                      onClick={() => handleNavClick('buyer-dashboard')}
-                    >
-                      Consumer / Buyer Dashboard
-                    </button>
-                    <button
-                      type="button"
-                      className="nav-link"
-                      style={{ textAlign: 'left', width: '100%' }}
-                      onClick={() => handleNavClick('wholesaler-dashboard')}
-                    >
-                      Retailer &amp; Wholesaler Dashboard
-                    </button>
-                    <button
-                      type="button"
-                      className="nav-link"
-                      style={{ textAlign: 'left', width: '100%' }}
-                      onClick={() => handleNavClick('service-provider-dashboard')}
-                    >
-                      Service Provider Dashboard
-                    </button>
-                    <button
-                      type="button"
-                      className="nav-link"
-                      style={{ textAlign: 'left', width: '100%', borderTop: '1px solid var(--border-soft)', marginTop: '0.2rem', paddingTop: '0.55rem' }}
-                      onClick={() => handleNavClick('admin-dashboard')}
-                    >
-                      Admin Dashboard
-                    </button>
-                  </div>
-                )}
               </div>
             )}
 
@@ -286,7 +193,24 @@ export default function Navbar({
         <nav className="navbar__subnav" aria-label="Primary navigation">
           <div className="container">
             <ul className="nav-links">
-              {NAV_ITEMS.map((item) => (
+              {NAV_ITEMS.filter((item) => {
+                if (currentUser?.role === 'Retailer/Wholesaler' && item.id === 'services') {
+                  return false;
+                }
+                if (
+                  currentUser?.role === 'Farmer' &&
+                  ['wholesale', 'group-buying', 'pre-harvest'].includes(item.id)
+                ) {
+                  return false;
+                }
+                if (
+                  currentUser?.role === 'Consumer/Buyer' &&
+                  ['wholesale', 'pre-harvest', 'services'].includes(item.id)
+                ) {
+                  return false;
+                }
+                return true;
+              }).map((item) => (
                 <li key={item.id}>
                   <button
                     type="button"
@@ -298,6 +222,24 @@ export default function Navbar({
                   </button>
                 </li>
               ))}
+              {currentUser?.role === 'Consumer/Buyer' && (
+                <li key="buyer-orders">
+                  <button
+                    type="button"
+                    className="nav-link"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.38rem' }}
+                    onClick={() => handleNavClick('buyer-orders')}
+                  >
+                    <Package size={15} color="var(--green-600)" />
+                    <span>My Orders</span>
+                    {orderCount > 0 && (
+                      <span className="badge badge-green" style={{ padding: '0.1rem 0.45rem', fontSize: '0.7rem' }}>
+                        {orderCount}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              )}
             </ul>
           </div>
         </nav>
@@ -331,7 +273,24 @@ export default function Navbar({
               </form>
 
               <div className="mobile-menu__links">
-                {NAV_ITEMS.map((item) => (
+                {NAV_ITEMS.filter((item) => {
+                  if (currentUser?.role === 'Retailer/Wholesaler' && item.id === 'services') {
+                    return false;
+                  }
+                  if (
+                    currentUser?.role === 'Farmer' &&
+                    ['wholesale', 'group-buying', 'pre-harvest'].includes(item.id)
+                  ) {
+                    return false;
+                  }
+                  if (
+                    currentUser?.role === 'Consumer/Buyer' &&
+                    ['wholesale', 'pre-harvest', 'services'].includes(item.id)
+                  ) {
+                    return false;
+                  }
+                  return true;
+                }).map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -342,10 +301,32 @@ export default function Navbar({
                     {item.label}
                   </button>
                 ))}
+                {currentUser?.role === 'Consumer/Buyer' && (
+                  <button
+                    key="buyer-orders"
+                    type="button"
+                    className="nav-link"
+                    style={{
+                      textAlign: 'left',
+                      border: '1px solid var(--border-green)',
+                      background: 'var(--green-50)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                    }}
+                    onClick={() => handleNavClick('buyer-orders')}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                      <Package size={15} color="var(--green-600)" />
+                      My Orders
+                    </span>
+                    {orderCount > 0 && <span className="badge badge-green">{orderCount}</span>}
+                  </button>
+                )}
               </div>
 
               <div className="mobile-menu__auth" style={{ flexWrap: 'wrap' }}>
-                {currentUser && ROLE_DASHBOARD_TARGET[currentUser.role] ? (
+                {currentUser && ROLE_DASHBOARD_TARGET[currentUser.role] && (
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
@@ -355,49 +336,6 @@ export default function Navbar({
                     <LayoutDashboard size={14} />
                     {ROLE_DASHBOARD_TARGET[currentUser.role].label}
                   </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      style={{ flex: '1 1 30%' }}
-                      onClick={() => handleNavClick('farmer-dashboard')}
-                    >
-                      Farmer Hub
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      style={{ flex: '1 1 30%' }}
-                      onClick={() => handleNavClick('buyer-dashboard')}
-                    >
-                      Buyer Hub
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      style={{ flex: '1 1 46%' }}
-                      onClick={() => handleNavClick('wholesaler-dashboard')}
-                    >
-                      Wholesale Hub
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      style={{ flex: '1 1 46%' }}
-                      onClick={() => handleNavClick('service-provider-dashboard')}
-                    >
-                      Services Hub
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      style={{ flex: '1 1 100%' }}
-                      onClick={() => handleNavClick('admin-dashboard')}
-                    >
-                      Admin Dashboard
-                    </button>
-                  </>
                 )}
                 {currentUser ? (
                   <button

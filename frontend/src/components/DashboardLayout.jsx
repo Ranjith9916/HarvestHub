@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Leaf, Menu, X, ArrowLeft } from 'lucide-react';
+import { Leaf, Menu, X, ArrowLeft, Home } from 'lucide-react';
 
 export default function DashboardLayout({
   workspaceTitle,
@@ -11,6 +11,7 @@ export default function DashboardLayout({
   headerActions,
   backLabel = 'Back to Storefront',
   onBack,
+  onHome,
   children,
 }) {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -72,6 +73,21 @@ export default function DashboardLayout({
         </div>
 
         <nav className="fd-nav" aria-label={sidebarLabel}>
+          {(onHome || onBack) && (
+            <button
+              type="button"
+              className="fd-nav__item"
+              onClick={() => {
+                setMobileSidebarOpen(false);
+                (onHome || onBack)();
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.6rem' }}>
+                <Home size={17} />
+                <span>Home</span>
+              </span>
+            </button>
+          )}
           {sidebarItems.map((item) => {
             const Icon = item.icon;
             const isActive =

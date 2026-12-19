@@ -114,13 +114,18 @@ const createMarketPriceSchema = z.object({
   commodity: z.string().trim().min(2),
   category: z.string().trim().min(2),
   location: z.string().trim().min(2),
+  state: z.string().trim().optional().default(''),
+  district: z.string().trim().optional().default(''),
   market: z.string().trim().min(2),
   farmPrice: z.coerce.number().min(0),
   mandiAvg: z.coerce.number().min(0),
+  minPrice: z.coerce.number().min(0).optional(),
+  maxPrice: z.coerce.number().min(0).optional(),
+  modalPrice: z.coerce.number().min(0).optional(),
   unit: z.enum(PRODUCT_UNITS).default('quintal'),
   dataSource: z.string().trim().min(2),
   dataType: z
-    .enum(['Verified Market Feed', 'Sample / Illustrative Data'])
+    .enum(['Live APMC Feed', 'Verified Market Feed', 'Sample / Illustrative Data'])
     .default('Sample / Illustrative Data'),
   lastUpdated: z.string().trim().min(4),
 });

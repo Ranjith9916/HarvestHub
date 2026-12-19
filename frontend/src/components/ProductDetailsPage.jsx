@@ -12,8 +12,11 @@ import {
   Award,
   PackageCheck,
   Star,
+  Trash2,
+  Pencil,
 } from 'lucide-react';
 import ProductCard from './ProductCard';
+import { getBuyerUnitPrice, getBuyerMinQty } from '../data/marketplaceData';
 
 export default function ProductDetailsPage({
   product,
@@ -24,9 +27,12 @@ export default function ProductDetailsPage({
   onAddToCart,
   onBuyNow,
   onViewProduct,
+  isWholesaler = false,
+  onEditProduct = null,
+  onRemoveProduct = null,
 }) {
   const images = product?.images?.length ? product.images : [product?.image].filter(Boolean);
-  const minQty = Math.max(1, Number(product?.minOrderQty || 1));
+  const minQty = getBuyerMinQty(product, isWholesaler);
   const maxQty = Math.max(minQty, Number(product?.availableQty || minQty));
 
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
@@ -37,8 +43,8 @@ export default function ProductDetailsPage({
 
   useEffect(() => {
     setSelectedImageIdx(0);
-    setQty(Math.max(1, Number(product?.minOrderQty || 1)));
-  }, [product?.id]);
+    setQty(getBuyerMinQty(product, isWholesaler));
+  }, [product?.id, isWholesaler]);
 
   if (!product) {
     return (
@@ -129,11 +135,14 @@ export default function ProductDetailsPage({
 
               <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
                 <span className="tabular-nums" style={{ fontSize: '2rem', fontWeight: 800, color: 'var(--forest-900)' }}>
-                  ₹{Number(product.price).toLocaleString('en-IN')}
+                  ₹{getBuyerUnitPrice(product, isWholesaler).toLocaleString('en-IN')}
                 </span>
                 <span style={{ fontSize: '1rem', color: 'var(--ink-600)', fontWeight: 600 }}>
                   / {product.unit}
                 </span>
+                {isWholesaler && (
+                  <span className="badge badge-green">Wholesale Price</span>
+                )}
                 <span className="badge badge-green tabular-nums" style={{ marginLeft: 'auto' }}>
                   {Number(product.availableQty).toLocaleString('en-IN')} {product.unit} available
                 </span>
@@ -178,7 +187,7 @@ export default function ProductDetailsPage({
 
                 <div>
                   <div style={{ fontSize: '0.74rem', color: 'var(--ink-400)', fontWeight: 700, textTransform: 'uppercase' }}>
-                    Minimum Order Quantity
+                    {isWholesaler ? 'Minimum Wholesale Quantity' : 'Minimum Order Quantity'}
                   </div>
                   <div className="tabular-nums" style={{ marginTop: 4, fontWeight: 700, color: 'var(--forest-900)' }}>
                     {minQty} {product.unit}
@@ -269,6 +278,36 @@ export default function ProductDetailsPage({
                       </button>
                     )}
                   </div>
+                </div>
+              )}
+
+              {(onEditProduct || onRemoveProduct) && (
+                <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', paddingTop: '0.4rem' }}>
+                  {onEditProduct && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-lg"
+                      onClick={() => onEditProduct(product)}
+                    >
+                      <Pencil size={17} />
+                      Edit / Update Stock
+                    </button>
+                  )}
+                  {onRemoveProduct && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-lg"
+                      style={{
+                        color: 'var(--danger-600)',
+                        borderColor: '#fecaca',
+                        background: '#fef2f2',
+                      }}
+                      onClick={() => onRemoveProduct(product)}
+                    >
+                      <Trash2 size={17} />
+                      Remove Product Listing
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -387,8 +426,11 @@ export default function ProductDetailsPage({
                   <ProductCard
                     key={rel.id}
                     product={rel}
+                    isWholesaler={isWholesaler}
                     onViewDetails={onViewProduct}
                     onAddToCart={onAddToCart}
+                    onEditProduct={onEditProduct}
+                    onRemoveProduct={onRemoveProduct}
                   />
                 ))}
               </div>

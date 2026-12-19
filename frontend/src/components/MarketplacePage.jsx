@@ -25,6 +25,10 @@ export default function MarketplacePage({
   onViewProduct,
   onAddToCart,
   onOpenModal,
+  canListProduct = false,
+  isWholesaler = false,
+  onEditProduct = null,
+  onRemoveProduct = null,
 }) {
   const [locationFilter, setLocationFilter] = useState('All');
   const [minPrice, setMinPrice] = useState('');
@@ -150,14 +154,16 @@ export default function MarketplacePage({
               Filter by category, farm location, price range, quality grade, and organic status—with verified farmer origins and Digital Quality Passports.
             </p>
           </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => onOpenModal({ type: 'add-product' })}
-          >
-            <Plus size={16} />
-            List a Product
-          </button>
+          {canListProduct && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => onOpenModal({ type: 'add-product' })}
+            >
+              <Plus size={16} />
+              List a Product
+            </button>
+          )}
         </div>
       </section>
 
@@ -362,18 +368,22 @@ export default function MarketplacePage({
                   </h3>
                   <p className="empty-state__desc">
                     {products.length === 0
-                      ? 'List a farm product with photographs, quality grade, harvest date, and available stock to populate the marketplace.'
+                      ? canListProduct
+                        ? 'List a farm product with photographs, quality grade, harvest date, and available stock to populate the marketplace.'
+                        : 'Fresh farm produce listings from verified farmers will appear here soon.'
                       : 'Try adjusting your price range, category, grade, or search keywords.'}
                   </p>
                   <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={() => onOpenModal({ type: 'add-product' })}
-                    >
-                      <Plus size={16} />
-                      List a Product
-                    </button>
+                    {canListProduct && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => onOpenModal({ type: 'add-product' })}
+                      >
+                        <Plus size={16} />
+                        List a Product
+                      </button>
+                    )}
                     {products.length > 0 && (
                       <button type="button" className="btn btn-secondary" onClick={resetFilters}>
                         Reset Filters
@@ -391,10 +401,13 @@ export default function MarketplacePage({
                       key={product.id}
                       product={product}
                       viewMode="grid"
+                      isWholesaler={isWholesaler}
                       isWishlisted={wishlist.some((w) => w.id === product.id)}
                       onToggleWishlist={onToggleWishlist}
                       onViewDetails={onViewProduct}
                       onAddToCart={onAddToCart}
+                      onEditProduct={onEditProduct}
+                      onRemoveProduct={onRemoveProduct}
                     />
                   ))}
                 </div>
@@ -405,10 +418,13 @@ export default function MarketplacePage({
                       key={product.id}
                       product={product}
                       viewMode="list"
+                      isWholesaler={isWholesaler}
                       isWishlisted={wishlist.some((w) => w.id === product.id)}
                       onToggleWishlist={onToggleWishlist}
                       onViewDetails={onViewProduct}
                       onAddToCart={onAddToCart}
+                      onEditProduct={onEditProduct}
+                      onRemoveProduct={onRemoveProduct}
                     />
                   ))}
                 </div>

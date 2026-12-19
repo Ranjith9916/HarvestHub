@@ -20,20 +20,20 @@ import {
   PauseCircle,
   PlayCircle,
   Upload,
+  Pencil,
+  Bell,
 } from 'lucide-react';
 import { CATEGORIES, PRODUCT_IMAGE_PRESETS } from '../data/marketplaceData';
 import DashboardLayout from './DashboardLayout';
 import ConfirmDialog from './ConfirmDialog';
+import EditProductModal from './EditProductModal';
 
 const SIDEBAR_ITEMS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'my-products', label: 'My Products', icon: Package },
   { id: 'add-product', label: 'Add New Product', icon: PlusCircle },
-  { id: 'harvest-management', label: 'Harvest Management', icon: CalendarClock },
   { id: 'orders', label: 'Orders', icon: ShoppingBag },
   { id: 'earnings', label: 'Earnings', icon: Wallet },
-  { id: 'pre-harvest-bookings', label: 'Pre-Harvest Bookings', icon: BookmarkCheck },
-  { id: 'group-buying', label: 'Group Buying', icon: Users },
   { id: 'profile', label: 'Profile', icon: UserCircle },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -42,6 +42,7 @@ export default function FarmerDashboard({
   currentUser,
   products,
   onAddProduct,
+  onUpdateProduct,
   onToggleProductStatus,
   onDeleteProduct,
   upcomingHarvests,
@@ -51,6 +52,7 @@ export default function FarmerDashboard({
   onUpdateReservationStatus,
   orders,
   onUpdateOrderStatus,
+  onVerifyCancellation,
   groupBuys,
   onOpenModal,
   reviews,
@@ -63,6 +65,7 @@ export default function FarmerDashboard({
   const [activeTab, setActiveTab] = useState('overview');
   const [productSearch, setProductSearch] = useState('');
   const [confirmDialog, setConfirmDialog] = useState(null);
+  const [editingProduct, setEditingProduct] = useState(null);
 
   // Add Product Form State
   const [prodForm, setProdForm] = useState({
@@ -70,9 +73,11 @@ export default function FarmerDashboard({
     category: CATEGORIES[0].name,
     description: '',
     price: '',
+    wholesaleRate: '',
     unit: 'kg',
     availableQty: '',
     minOrderQty: '1',
+    minBulkQty: '',
     qualityGrade: 'A',
     harvestDate: '',
     location: farmerProfile?.location || currentUser?.location || '',
@@ -110,9 +115,15 @@ export default function FarmerDashboard({
   const metrics = useMemo(() => {
     const totalProducts = products.length;
     const activeListings = products.filter((p) => p.status !== 'paused').length;
-    const totalOrders = orders.length;
-    const pendingOrders = orders.filter((o) =>
-      ['Pending', 'Order Placed', 'Payment Confirmed'].includes(o.deliveryStatus)
+    const totalOrders = orders.filter(
+      (o) =>
+        !['Cancelled', 'Rejected'].includes(o.deliveryStatus) &&
+        !['Pending Farmer Verification', 'Approved'].includes(o.cancellationStatus)
+    ).length;
+    const pendingOrders = orders.filter(
+      (o) =>
+        ['Pending', 'Order Placed', 'Payment Confirmed'].includes(o.deliveryStatus) ||
+        o.cancellationStatus === 'Pending Farmer Verification'
     ).length;
     const totalEarnings = orders
       .filter(
@@ -141,10 +152,20 @@ export default function FarmerDashboard({
     [products, lowStockThreshold]
   );
 
+  const pendingCancellationOrders = useMemo(
+    () => orders.filter((o) => o.cancellationStatus === 'Pending Farmer Verification'),
+    [orders]
+  );
+
+  const approvedCancelledOrders = useMemo(
+    () => orders.filter((o) => o.deliveryStatus === 'Cancelled' && o.cancellationStatus === 'Approved'),
+    [orders]
+  );
+
   const salesChartData = useMemo(() => {
     const grouped = new Map();
     orders
-      .filter((o) => o.deliveryStatus !== 'Rejected')
+      .filter((o) => !['Rejected', 'Cancelled'].includes(o.deliveryStatus))
       .forEach((o) => {
         const label = o.date || 'Today';
         grouped.set(label, (grouped.get(label) || 0) + Number(o.totalAmount || 0));
@@ -203,9 +224,17 @@ export default function FarmerDashboard({
       category: prodForm.category,
       description: prodForm.description.trim(),
       price: Number(prodForm.price),
+      wholesaleRate:
+        prodForm.wholesaleRate !== '' && Number(prodForm.wholesaleRate) > 0
+          ? Number(prodForm.wholesaleRate)
+          : null,
       unit: prodForm.unit,
       availableQty: Number(prodForm.availableQty),
       minOrderQty: Math.max(1, Number(prodForm.minOrderQty || 1)),
+      minBulkQty:
+        prodForm.minBulkQty !== '' && Number(prodForm.minBulkQty) > 0
+          ? Number(prodForm.minBulkQty)
+          : null,
       qualityGrade: `Grade ${prodForm.qualityGrade}`,
       harvestDate: prodForm.harvestDate,
       location: prodForm.location.trim(),
@@ -227,8 +256,10 @@ export default function FarmerDashboard({
       name: '',
       description: '',
       price: '',
+      wholesaleRate: '',
       availableQty: '',
       minOrderQty: '1',
+      minBulkQty: '',
       harvestDate: '',
       images: [],
     }));
@@ -313,6 +344,96 @@ export default function FarmerDashboard({
           {/* ================= OVERVIEW TAB ================= */}
           {activeTab === 'overview' && (
             <>
+              {(pendingCancellationOrders.length > 0 || approvedCancelledOrders.length > 0) && (
+                <section
+                  className="fd-panel"
+                  style={{
+                    borderColor:
+                      pendingCancellationOrders.length > 0 ? '#fca5a5' : 'var(--border-green)',
+                    background:
+                      pendingCancellationOrders.length > 0 ? '#fef2f2' : 'var(--green-50)',
+                  }}
+                >
+                  <div className="fd-panel__head" style={{ marginBottom: '0.75rem' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <Bell
+                        size={18}
+                        color={
+                          pendingCancellationOrders.length > 0
+                            ? 'var(--danger-600)'
+                            : 'var(--green-600)'
+                        }
+                      />
+                      <h2 className="fd-panel__title" style={{ margin: 0 }}>
+                        Order Cancellation Notifications (
+                        {pendingCancellationOrders.length > 0
+                          ? `${pendingCancellationOrders.length} awaiting approval`
+                          : `${approvedCancelledOrders.length} restored`}
+                        )
+                      </h2>
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setActiveTab('orders')}
+                    >
+                      View All Orders
+                    </button>
+                  </div>
+
+                  {pendingCancellationOrders.length > 0 ? (
+                    <div style={{ display: 'grid', gap: '0.65rem' }}>
+                      {pendingCancellationOrders.map((ord) => (
+                        <div
+                          key={ord.id}
+                          className="fd-alert-row"
+                          style={{
+                            background: '#fff',
+                            border: '1px solid #fecaca',
+                            flexWrap: 'wrap',
+                            gap: '0.75rem',
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: '0.92rem', color: 'var(--forest-900)' }}>
+                              Order {ord.id} cancelled by {ord.buyerName}
+                            </div>
+                            <div style={{ fontSize: '0.82rem', color: 'var(--ink-600)' }}>
+                              Items: <strong>{ord.productsSummary}</strong> ({ord.totalQty} units)
+                              {ord.cancellationReason ? ` • Reason: ${ord.cancellationReason}` : ''}
+                            </div>
+                          </div>
+                          {onVerifyCancellation && (
+                            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                onClick={() => onVerifyCancellation(ord.id, 'approve')}
+                              >
+                                <CheckCircle2 size={14} />
+                                Approve &amp; Add +{ord.totalQty} to Listed Product
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => onVerifyCancellation(ord.id, 'reject')}
+                              >
+                                <XCircle size={14} />
+                                Decline
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--forest-900)' }}>
+                      Latest cancelled order ({approvedCancelledOrders[0].id} — {approvedCancelledOrders[0].productsSummary}) was approved and its quantity has been added back to your listed product inventory.
+                    </p>
+                  )}
+                </section>
+              )}
+
               <div className="fd-kpi-grid">
                 <div className="fd-kpi-card">
                   <div className="fd-kpi-card__top">
@@ -469,8 +590,18 @@ export default function FarmerDashboard({
                               <td>{ord.buyerName}</td>
                               <td className="tabular-nums">₹{Number(ord.totalAmount).toLocaleString('en-IN')}</td>
                               <td>
-                                <span className={`badge ${ord.deliveryStatus === 'Rejected' ? 'badge-gold' : 'badge-green'}`}>
-                                  {ord.deliveryStatus}
+                                <span
+                                  className={`badge ${
+                                    ord.cancellationStatus === 'Pending Farmer Verification'
+                                      ? 'badge-gold'
+                                      : ['Rejected', 'Cancelled'].includes(ord.deliveryStatus)
+                                        ? 'badge-cream'
+                                        : 'badge-green'
+                                  }`}
+                                >
+                                  {ord.cancellationStatus === 'Pending Farmer Verification'
+                                    ? 'Cancelled (Approve Qty)'
+                                    : ord.deliveryStatus}
                                 </span>
                               </td>
                             </tr>
@@ -501,6 +632,7 @@ export default function FarmerDashboard({
                             <th>Price</th>
                             <th>Stock</th>
                             <th>Grade</th>
+                            <th>Action</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -510,6 +642,40 @@ export default function FarmerDashboard({
                               <td className="tabular-nums">₹{Number(p.price).toLocaleString('en-IN')}/{p.unit}</td>
                               <td className="tabular-nums">{p.availableQty} {p.unit}</td>
                               <td><span className="badge badge-gold">{p.qualityGrade}</span></td>
+                              <td>
+                                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                  {onUpdateProduct && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      style={{ padding: '0.2rem 0.55rem' }}
+                                      onClick={() => setEditingProduct(p)}
+                                      aria-label={`Edit ${p.name}`}
+                                    >
+                                      <Pencil size={13} />
+                                      Edit
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm"
+                                    style={{ color: 'var(--danger-600)', padding: '0.2rem 0.5rem' }}
+                                    onClick={() =>
+                                      setConfirmDialog({
+                                        title: 'Delete Product Listing',
+                                        message: `Remove "${p.name}" from your inventory and marketplace?`,
+                                        confirmLabel: 'Remove Product',
+                                        destructive: true,
+                                        onConfirm: () => onDeleteProduct(p.id),
+                                      })
+                                    }
+                                    aria-label={`Remove ${p.name}`}
+                                  >
+                                    <Trash2 size={13} />
+                                    Remove
+                                  </button>
+                                </div>
+                              </td>
                             </tr>
                           ))}
                         </tbody>
@@ -519,49 +685,8 @@ export default function FarmerDashboard({
                 </section>
               </div>
 
-              {/* Upcoming Harvest Information + Recent Customer Reviews */}
-              <div className="fd-grid-2">
-                <section className="fd-panel">
-                  <div className="fd-panel__head">
-                    <h2 className="fd-panel__title">Upcoming Harvest Information</h2>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setActiveTab('harvest-management')}>
-                      Manage Harvests →
-                    </button>
-                  </div>
-                  {upcomingHarvests.length === 0 ? (
-                    <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--ink-600)' }}>
-                      No upcoming harvests scheduled.
-                    </p>
-                  ) : (
-                    <div style={{ display: 'grid', gap: '0.65rem' }}>
-                      {upcomingHarvests.slice(0, 4).map((h) => (
-                        <div
-                          key={h.id}
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            padding: '0.75rem 0.9rem',
-                            borderRadius: 'var(--radius-md)',
-                            background: 'var(--cream-50)',
-                            border: '1px solid var(--border-soft)',
-                          }}
-                        >
-                          <div>
-                            <div style={{ fontWeight: 700, color: 'var(--forest-900)' }}>{h.crop}</div>
-                            <div style={{ fontSize: '0.78rem', color: 'var(--ink-600)' }}>
-                              Expected: {h.expectedDate} • {h.availableQty} {h.unit}
-                            </div>
-                          </div>
-                          <span className="badge badge-green">
-                            {h.availability === 'Closed' ? 'Closed' : 'Pre-Book Open'}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-
+              {/* Recent Customer Reviews */}
+              <div>
                 <section className="fd-panel">
                   <div className="fd-panel__head">
                     <h2 className="fd-panel__title">Recent Customer Reviews</h2>
@@ -663,7 +788,18 @@ export default function FarmerDashboard({
                             </span>
                           </td>
                           <td>
-                            <div style={{ display: 'flex', gap: '0.4rem' }}>
+                            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                              {onUpdateProduct && (
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  onClick={() => setEditingProduct(p)}
+                                  title="Add extra stock or edit price & details"
+                                >
+                                  <Pencil size={14} />
+                                  Edit / Stock
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="btn btn-secondary btn-sm"
@@ -681,14 +817,15 @@ export default function FarmerDashboard({
                                   setConfirmDialog({
                                     title: 'Delete Product Listing',
                                     message: `Remove "${p.name}" from your inventory and marketplace?`,
-                                    confirmLabel: 'Delete Product',
+                                    confirmLabel: 'Remove Product',
                                     destructive: true,
                                     onConfirm: () => onDeleteProduct(p.id),
                                   })
                                 }
-                                aria-label={`Delete ${p.name}`}
+                                aria-label={`Remove ${p.name}`}
                               >
                                 <Trash2 size={14} />
+                                Remove
                               </button>
                             </div>
                           </td>
@@ -762,7 +899,7 @@ export default function FarmerDashboard({
 
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '0.85rem' }}>
                   <div className="form-group">
-                    <label className="form-label" htmlFor="fd-prod-price">Price (₹)</label>
+                    <label className="form-label" htmlFor="fd-prod-price">Retail Price (₹)</label>
                     <input
                       id="fd-prod-price"
                       required
@@ -771,6 +908,20 @@ export default function FarmerDashboard({
                       className="form-input input-rounded"
                       value={prodForm.price}
                       onChange={(e) => setProdForm({ ...prodForm, price: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="fd-prod-wholesale">Wholesale Price (₹)</label>
+                    <input
+                      id="fd-prod-wholesale"
+                      type="number"
+                      min="0"
+                      step="any"
+                      placeholder="Auto 15% off if blank"
+                      className="form-input input-rounded"
+                      value={prodForm.wholesaleRate}
+                      onChange={(e) => setProdForm({ ...prodForm, wholesaleRate: e.target.value })}
                     />
                   </div>
 
@@ -803,7 +954,7 @@ export default function FarmerDashboard({
                   </div>
 
                   <div className="form-group">
-                    <label className="form-label" htmlFor="fd-prod-min">Minimum Order Quantity</label>
+                    <label className="form-label" htmlFor="fd-prod-min">Min Customer Qty</label>
                     <input
                       id="fd-prod-min"
                       required
@@ -812,6 +963,19 @@ export default function FarmerDashboard({
                       className="form-input input-rounded"
                       value={prodForm.minOrderQty}
                       onChange={(e) => setProdForm({ ...prodForm, minOrderQty: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="fd-prod-bulk-min">Min Wholesale Qty</label>
+                    <input
+                      id="fd-prod-bulk-min"
+                      type="number"
+                      min="1"
+                      placeholder="Auto bulk qty if blank"
+                      className="form-input input-rounded"
+                      value={prodForm.minBulkQty}
+                      onChange={(e) => setProdForm({ ...prodForm, minBulkQty: e.target.value })}
                     />
                   </div>
                 </div>
@@ -1098,8 +1262,29 @@ export default function FarmerDashboard({
           {activeTab === 'orders' && (
             <section className="fd-panel">
               <div className="fd-panel__head">
-                <h2 className="fd-panel__title">Order Management ({orders.length})</h2>
+                <h2 className="fd-panel__title">Order Management ({metrics.totalOrders})</h2>
+                {orders.some((o) => o.cancellationStatus === 'Pending Farmer Verification') && (
+                  <span className="badge badge-gold">
+                    {
+                      orders.filter(
+                        (o) => o.cancellationStatus === 'Pending Farmer Verification'
+                      ).length
+                    }{' '}
+                    Cancellation Verification(s) Pending
+                  </span>
+                )}
               </div>
+
+              {pendingCancellationOrders.length > 0 && (
+                <div className="alert-banner alert-banner--error" style={{ marginBottom: '1rem' }}>
+                  <Bell size={17} />
+                  <span>
+                    <strong>Order Cancellation Alert:</strong> {pendingCancellationOrders.length}{' '}
+                    order(s) cancelled by buyer. Click <strong>Approve &amp; Add to Product</strong>{' '}
+                    to automatically add the cancelled quantity back to your listed product.
+                  </span>
+                </div>
+              )}
 
               {orders.length === 0 ? (
                 <div className="empty-state">
@@ -1142,64 +1327,102 @@ export default function FarmerDashboard({
                             </span>
                           </td>
                           <td>
-                            <span className={`badge ${['Rejected', 'Cancelled'].includes(ord.deliveryStatus) ? 'badge-cream' : 'badge-green'}`}>
-                              {ord.deliveryStatus}
+                            <span
+                              className={`badge ${
+                                ord.cancellationStatus === 'Pending Farmer Verification'
+                                  ? 'badge-gold'
+                                  : ['Rejected', 'Cancelled'].includes(ord.deliveryStatus)
+                                    ? 'badge-cream'
+                                    : 'badge-green'
+                              }`}
+                            >
+                              {ord.cancellationStatus === 'Pending Farmer Verification'
+                                ? 'Cancellation Requested'
+                                : ord.deliveryStatus}
                             </span>
+                            {ord.cancellationReason &&
+                              ord.cancellationStatus === 'Pending Farmer Verification' && (
+                                <div style={{ fontSize: '0.72rem', color: 'var(--ink-600)', marginTop: 2 }}>
+                                  {ord.cancellationReason}
+                                </div>
+                              )}
                           </td>
                           <td>
                             <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                              {['Pending', 'Order Placed', 'Payment Confirmed'].includes(ord.deliveryStatus) && (
+                              {ord.cancellationStatus === 'Pending Farmer Verification' &&
+                              onVerifyCancellation ? (
                                 <>
                                   <button
                                     type="button"
                                     className="btn btn-primary btn-sm"
-                                    onClick={() => onUpdateOrderStatus(ord.id, 'Farmer Processing', ord.paymentStatus)}
+                                    onClick={() => onVerifyCancellation(ord.id, 'approve')}
                                   >
-                                    <CheckCircle2 size={14} /> Accept
+                                    <CheckCircle2 size={14} /> Approve &amp; Add +{ord.totalQty} to Product
                                   </button>
                                   <button
                                     type="button"
                                     className="btn btn-secondary btn-sm"
-                                    onClick={() =>
-                                      setConfirmDialog({
-                                        title: 'Reject Order',
-                                        message: `Reject order ${ord.id} from ${ord.buyerName}?`,
-                                        confirmLabel: 'Reject Order',
-                                        destructive: true,
-                                        onConfirm: () => onUpdateOrderStatus(ord.id, 'Cancelled', 'Failed'),
-                                      })
-                                    }
+                                    onClick={() => onVerifyCancellation(ord.id, 'reject')}
                                   >
-                                    <XCircle size={14} /> Reject
+                                    <XCircle size={14} /> Keep Order
                                   </button>
                                 </>
-                              )}
-                              {['Accepted', 'Farmer Processing'].includes(ord.deliveryStatus) && (
-                                <button
-                                  type="button"
-                                  className="btn btn-forest btn-sm"
-                                  onClick={() => onUpdateOrderStatus(ord.id, 'Ready for Dispatch', ord.paymentStatus)}
-                                >
-                                  Ready for Dispatch
-                                </button>
-                              )}
-                              {ord.deliveryStatus === 'Ready for Dispatch' && (
-                                <button
-                                  type="button"
-                                  className="btn btn-forest btn-sm"
-                                  onClick={() => onUpdateOrderStatus(ord.id, 'Out for Delivery', ord.paymentStatus)}
-                                >
-                                  Out for Delivery
-                                </button>
-                              )}
-                              {ord.deliveryStatus === 'Out for Delivery' && (
-                                <button
-                                  type="button"
-                                  className="btn btn-primary btn-sm"
-                                  onClick={() => onUpdateOrderStatus(ord.id, 'Delivered', 'Paid')}
-                                >
-                                  Mark Delivered
-                                </button>
+                              ) : (
+                                <>
+                                  {['Pending', 'Order Placed', 'Payment Confirmed'].includes(ord.deliveryStatus) && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="btn btn-primary btn-sm"
+                                        onClick={() => onUpdateOrderStatus(ord.id, 'Farmer Processing', ord.paymentStatus)}
+                                      >
+                                        <CheckCircle2 size={14} /> Accept
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        onClick={() =>
+                                          setConfirmDialog({
+                                            title: 'Reject Order',
+                                            message: `Reject order ${ord.id} from ${ord.buyerName}?`,
+                                            confirmLabel: 'Reject Order',
+                                            destructive: true,
+                                            onConfirm: () => onUpdateOrderStatus(ord.id, 'Cancelled', 'Failed'),
+                                          })
+                                        }
+                                      >
+                                        <XCircle size={14} /> Reject
+                                      </button>
+                                    </>
+                                  )}
+                                  {['Accepted', 'Farmer Processing'].includes(ord.deliveryStatus) && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-forest btn-sm"
+                                      onClick={() => onUpdateOrderStatus(ord.id, 'Ready for Dispatch', ord.paymentStatus)}
+                                    >
+                                      Ready for Dispatch
+                                    </button>
+                                  )}
+                                  {ord.deliveryStatus === 'Ready for Dispatch' && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-forest btn-sm"
+                                      onClick={() => onUpdateOrderStatus(ord.id, 'Out for Delivery', ord.paymentStatus)}
+                                    >
+                                      Out for Delivery
+                                    </button>
+                                  )}
+                                  {ord.deliveryStatus === 'Out for Delivery' && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-primary btn-sm"
+                                      onClick={() => onUpdateOrderStatus(ord.id, 'Delivered', 'Paid')}
+                                    >
+                                      Mark Delivered
+                                    </button>
+                                  )}
+                                </>
                               )}
                             </div>
                           </td>
@@ -1437,15 +1660,6 @@ export default function FarmerDashboard({
                   />
                   Notify me on new buyer orders
                 </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.9rem', fontWeight: 600 }}>
-                  <input
-                    type="checkbox"
-                    checked={settingsForm.allowPreBookings}
-                    onChange={(e) => setSettingsForm({ ...settingsForm, allowPreBookings: e.target.checked })}
-                    style={{ accentColor: 'var(--green-600)', width: 16, height: 16 }}
-                  />
-                  Enable pre-harvest booking requests
-                </label>
                 <button type="submit" className="btn btn-forest" style={{ justifySelf: 'start' }}>
                   Save Settings
                 </button>
@@ -1453,6 +1667,11 @@ export default function FarmerDashboard({
             </section>
           )}
       <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
+      <EditProductModal
+        product={editingProduct}
+        onClose={() => setEditingProduct(null)}
+        onSave={onUpdateProduct}
+      />
     </DashboardLayout>
   );
 }

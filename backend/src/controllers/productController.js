@@ -74,6 +74,17 @@ const getProductById = asyncHandler(async (req, res) => {
   res.json({ ok: true, product, reviews });
 });
 
+function computeDefaultWholesaleRate(retailPrice) {
+  const p = Number(retailPrice || 0);
+  if (!Number.isFinite(p) || p <= 0) return 0;
+  return Math.max(1, Math.round(p * 0.85 * 100) / 100);
+}
+
+function computeDefaultMinBulkQty(minOrderQty) {
+  const retailMin = Math.max(1, Number(minOrderQty || 1));
+  return Math.max(10, retailMin * 5);
+}
+
 const createProduct = asyncHandler(async (req, res) => {
   const body = req.body;
   const gallery =
@@ -81,8 +92,24 @@ const createProduct = asyncHandler(async (req, res) => {
       ? Array.from(new Set(body.image ? [body.image, ...body.images] : body.images))
       : [body.image || '/images/prod-tomatoes.jpg'];
 
+  const resolvedWholesaleRate =
+    body.wholesaleRate !== null &&
+    body.wholesaleRate !== undefined &&
+    Number(body.wholesaleRate) > 0
+      ? Number(body.wholesaleRate)
+      : computeDefaultWholesaleRate(body.price);
+
+  const resolvedMinBulkQty =
+    body.minBulkQty !== null &&
+    body.minBulkQty !== undefined &&
+    Number(body.minBulkQty) > 0
+      ? Number(body.minBulkQty)
+      : computeDefaultMinBulkQty(body.minOrderQty);
+
   const product = await Product.create({
     ...body,
+    wholesaleRate: resolvedWholesaleRate,
+    minBulkQty: resolvedMinBulkQty,
     image: gallery[0],
     images: gallery,
     isOrganic: Boolean(body.isOrganic || body.category === 'Organic Produce'),
@@ -97,23 +124,54 @@ const createProduct = asyncHandler(async (req, res) => {
 });
 
 const updateProduct = asyncHandler(async (req, res) => {
-  const product = await Product.findById(req.params.id);
-  if (!product) {
+  const existing = await Product.findById(req.params.id);
+  if (!existing) {
     throw new AppError('Product not found.', 404);
   }
 
-  ensureProductAccess(product, req.user);
+  ensureProductAccess(existing, req.user);
 
   const updates = { ...req.body };
   delete updates.farmerId;
   delete updates.moderationStatus;
 
+  const addQty = Number(updates.addQty || 0);
+  delete updates.addQty;
+
   if (Array.isArray(updates.images) && updates.images.length > 0) {
     updates.image = updates.images[0];
   }
 
-  Object.assign(product, updates);
-  await product.save();
+  if (updates.category === 'Organic Produce' && updates.isOrganic === undefined) {
+    updates.isOrganic = true;
+  }
+
+  if (
+    updates.price !== undefined &&
+    updates.wholesaleRate === undefined &&
+    (!existing.wholesaleRate || Number(existing.wholesaleRate) >= Number(existing.price))
+  ) {
+    updates.wholesaleRate = computeDefaultWholesaleRate(updates.price);
+  }
+
+  const updateOps = {};
+  if (updates.availableQty !== undefined && addQty > 0) {
+    updates.availableQty = Number(updates.availableQty) + addQty;
+  } else if (addQty > 0) {
+    updateOps.$inc = { availableQty: addQty };
+  }
+
+  if (Object.keys(updates).length > 0) {
+    updateOps.$set = updates;
+  }
+
+  const product =
+    Object.keys(updateOps).length > 0
+      ? await Product.findOneAndUpdate({ _id: existing._id }, updateOps, {
+          new: true,
+          runValidators: true,
+        })
+      : existing;
 
   res.json({ ok: true, product });
 });

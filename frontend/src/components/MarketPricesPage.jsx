@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Search,
   Plus,
@@ -11,33 +11,97 @@ import {
   Database,
   ArrowLeft,
   UserCheck,
+  RefreshCw,
+  Radio,
 } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+} from 'recharts';
 import { CATEGORIES } from '../data/marketplaceData';
+
+function getDataTypeBadgeStyle(dataType) {
+  if (dataType === 'Live APMC Feed' || dataType === 'Verified Market Feed') {
+    return 'badge-green';
+  }
+  return 'badge-gold';
+}
+
+function formatInr(value) {
+  return `₹${Number(value || 0).toLocaleString('en-IN')}`;
+}
 
 export default function MarketPricesPage({
   marketPrices,
   products,
+  currentUser,
   onOpenAddPriceModal,
+  onSyncMarketPrices,
   onViewProduct,
 }) {
   const [cropSearch, setCropSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [locationFilter, setLocationFilter] = useState('All');
   const [marketFilter, setMarketFilter] = useState('All');
+  const [dataTypeFilter, setDataTypeFilter] = useState('All');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [selectedCommodity, setSelectedCommodity] = useState(null);
+  const [chartCommodity, setChartCommodity] = useState('');
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncNotice, setSyncNotice] = useState(null);
+
+  const isAdmin = currentUser?.role === 'Admin';
+  const canRecordPrice =
+    currentUser?.role === 'Farmer' ||
+    currentUser?.role === 'Retailer/Wholesaler' ||
+    currentUser?.role === 'Admin';
 
   const enrichedPrices = useMemo(() => {
     return marketPrices.map((row) => {
+      const commodityLower = String(row.commodity || '').toLowerCase();
+      const commodityToken = commodityLower.split(/[\s(]/)[0];
       const matchingProd = products.find(
-        (p) => p.name.toLowerCase().includes(row.commodity.toLowerCase()) ||
-          row.commodity.toLowerCase().includes(p.name.toLowerCase())
+        (p) =>
+          p.name.toLowerCase().includes(commodityLower) ||
+          commodityLower.includes(p.name.toLowerCase()) ||
+          (commodityToken.length > 2 && p.name.toLowerCase().includes(commodityToken))
       );
+
       const marketVal = Number(row.mandiAvg || row.marketPrice || 0);
-      const hhVal = matchingProd
-        ? Number(matchingProd.price)
-        : Number(row.farmPrice || 0);
+      let hhVal = Number(row.farmPrice || 0);
+
+      if (matchingProd && Number(matchingProd.price) > 0) {
+        if (row.unit === 'quintal' && matchingProd.unit === 'kg') {
+          hhVal = Math.round(Number(matchingProd.price) * 100);
+        } else if (
+          row.unit === 'quintal' &&
+          (matchingProd.unit === 'ton' || matchingProd.unit === 'tonne')
+        ) {
+          hhVal = Math.round(Number(matchingProd.price) / 10);
+        } else if (row.unit === matchingProd.unit) {
+          hhVal = Number(matchingProd.price);
+        }
+      }
+
+      const rowDate = row.lastUpdated || new Date().toISOString().slice(0, 10);
+      const rawHistory =
+        Array.isArray(row.priceHistory) && row.priceHistory.length > 0
+          ? row.priceHistory.map((pt) => ({
+              date: pt.date,
+              mandiAvg: Number(pt.mandiAvg || 0),
+              farmPrice: Number(pt.farmPrice || hhVal || 0),
+            }))
+          : [{ date: rowDate, mandiAvg: marketVal, farmPrice: hhVal }];
+
       return {
         ...row,
         category: row.category || matchingProd?.category || 'Grains',
@@ -45,9 +109,10 @@ export default function MarketPricesPage({
         marketPrice: marketVal,
         harvesthubPrice: hhVal,
         diff: marketVal - hhVal,
-        lastUpdated: row.lastUpdated || new Date().toISOString().slice(0, 10),
-        dataSource: row.dataSource || 'User-Submitted Market Entry',
-        dataType: row.dataType || 'Recorded Market Data',
+        lastUpdated: rowDate,
+        dataSource: row.dataSource || 'HarvestHub Sample Reference Benchmark',
+        dataType: row.dataType || 'Sample / Illustrative Data',
+        priceHistory: rawHistory,
       };
     });
   }, [marketPrices, products]);
@@ -74,46 +139,94 @@ export default function MarketPricesPage({
       }
       if (locationFilter !== 'All' && row.location !== locationFilter) return false;
       if (marketFilter !== 'All' && row.market !== marketFilter) return false;
+      if (dataTypeFilter !== 'All' && row.dataType !== dataTypeFilter) return false;
       if (dateFrom && row.lastUpdated < dateFrom) return false;
       if (dateTo && row.lastUpdated > dateTo) return false;
       return true;
     });
-  }, [enrichedPrices, cropSearch, categoryFilter, locationFilter, marketFilter, dateFrom, dateTo]);
+  }, [
+    enrichedPrices,
+    cropSearch,
+    categoryFilter,
+    locationFilter,
+    marketFilter,
+    dataTypeFilter,
+    dateFrom,
+    dateTo,
+  ]);
 
-  // Charts Data
-  const trendData = useMemo(() => {
-    const source = selectedCommodity
-      ? enrichedPrices.filter(
-          (r) => r.commodity.toLowerCase() === selectedCommodity.toLowerCase()
-        )
-      : filteredPrices;
-    const byDate = new Map();
-    source.forEach((r) => {
-      const existing = byDate.get(r.lastUpdated) || { marketSum: 0, hhSum: 0, count: 0 };
-      byDate.set(r.lastUpdated, {
-        marketSum: existing.marketSum + r.marketPrice,
-        hhSum: existing.hhSum + r.harvesthubPrice,
-        count: existing.count + 1,
-      });
-    });
-    const points = Array.from(byDate.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .slice(-8)
-      .map(([date, agg]) => ({
-        date,
-        marketAvg: Math.round(agg.marketSum / agg.count),
-        hhAvg: Math.round(agg.hhSum / agg.count),
-      }));
-    const maxVal = Math.max(1, ...points.flatMap((p) => [p.marketAvg, p.hhAvg]));
-    return { points, maxVal };
-  }, [enrichedPrices, filteredPrices, selectedCommodity]);
-
-  const productComparisonData = useMemo(() => {
-    const rows = filteredPrices.slice(0, 6);
-    const maxVal = Math.max(1, ...rows.flatMap((r) => [r.marketPrice, r.harvesthubPrice]));
-    return { rows, maxVal };
+  const commodityOptions = useMemo(() => {
+    const set = new Set(filteredPrices.map((r) => r.commodity).filter(Boolean));
+    return Array.from(set);
   }, [filteredPrices]);
 
+  useEffect(() => {
+    if (commodityOptions.length === 0) {
+      setChartCommodity('');
+    } else if (!commodityOptions.includes(chartCommodity)) {
+      setChartCommodity(commodityOptions[0]);
+    }
+  }, [commodityOptions, chartCommodity]);
+
+  const activeTrendCommodity = selectedCommodity || chartCommodity;
+
+  // Historical trend line chart data using priceHistory (or aggregated date rows)
+  const trendData = useMemo(() => {
+    const source = activeTrendCommodity
+      ? enrichedPrices.filter(
+          (r) => r.commodity.toLowerCase() === activeTrendCommodity.toLowerCase()
+        )
+      : filteredPrices;
+
+    const byDate = new Map();
+    source.forEach((row) => {
+      const historyPoints =
+        Array.isArray(row.priceHistory) && row.priceHistory.length > 0
+          ? row.priceHistory
+          : [
+              {
+                date: row.lastUpdated,
+                mandiAvg: row.marketPrice,
+                farmPrice: row.harvesthubPrice,
+              },
+            ];
+
+      historyPoints.forEach((pt) => {
+        if (!pt?.date) return;
+        const existing = byDate.get(pt.date) || {
+          mandiSum: 0,
+          farmSum: 0,
+          count: 0,
+        };
+        byDate.set(pt.date, {
+          mandiSum: existing.mandiSum + Number(pt.mandiAvg || 0),
+          farmSum: existing.farmSum + Number(pt.farmPrice || 0),
+          count: existing.count + 1,
+        });
+      });
+    });
+
+    return Array.from(byDate.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-12)
+      .map(([date, agg]) => ({
+        date,
+        mandiAvg: Math.round(agg.mandiSum / agg.count),
+        farmPrice: Math.round(agg.farmSum / agg.count),
+      }));
+  }, [enrichedPrices, filteredPrices, activeTrendCommodity]);
+
+  // BarChart comparison: HarvestHub Farm Price vs Mandi Average per commodity
+  const productComparisonData = useMemo(() => {
+    return filteredPrices.slice(0, 8).map((r) => ({
+      name: r.commodity.length > 16 ? `${r.commodity.slice(0, 14)}…` : r.commodity,
+      fullCommodity: r.commodity,
+      mandiAvg: r.marketPrice,
+      farmPrice: r.harvesthubPrice,
+    }));
+  }, [filteredPrices]);
+
+  // Location-wise Recharts BarChart comparison
   const locationComparisonData = useMemo(() => {
     const byLoc = new Map();
     filteredPrices.forEach((r) => {
@@ -124,24 +237,41 @@ export default function MarketPricesPage({
         count: cur.count + 1,
       });
     });
-    const rows = Array.from(byLoc.entries())
+    return Array.from(byLoc.entries())
       .slice(0, 6)
       .map(([loc, agg]) => ({
-        location: loc,
-        marketAvg: Math.round(agg.mSum / agg.count),
-        hhAvg: Math.round(agg.hSum / agg.count),
+        location: loc.split(',')[0],
+        fullLocation: loc,
+        mandiAvg: Math.round(agg.mSum / agg.count),
+        farmPrice: Math.round(agg.hSum / agg.count),
       }));
-    const maxVal = Math.max(1, ...rows.flatMap((r) => [r.marketAvg, r.hhAvg]));
-    return { rows, maxVal };
   }, [filteredPrices]);
+
+  const liveFeedCount = useMemo(
+    () => enrichedPrices.filter((r) => r.dataType === 'Live APMC Feed').length,
+    [enrichedPrices]
+  );
 
   const resetFilters = () => {
     setCropSearch('');
     setCategoryFilter('All');
     setLocationFilter('All');
     setMarketFilter('All');
+    setDataTypeFilter('All');
     setDateFrom('');
     setDateTo('');
+  };
+
+  const handleTriggerSync = async () => {
+    if (!onSyncMarketPrices || isSyncing) return;
+    setIsSyncing(true);
+    setSyncNotice(null);
+    try {
+      const result = await onSyncMarketPrices();
+      setSyncNotice(result || null);
+    } finally {
+      setIsSyncing(false);
+    }
   };
 
   /* ================= PRODUCT DETAILS SUB-VIEW ================= */
@@ -166,7 +296,7 @@ export default function MarketPricesPage({
               Price Intelligence: {selectedCommodity}
             </h1>
             <p className="page-banner__sub">
-              Historical price records, active farmer listing prices, and market price source metadata.
+              Historical price trends, active farmer listing prices, and market source metadata.
             </p>
           </div>
         </section>
@@ -184,27 +314,26 @@ export default function MarketPricesPage({
             </button>
 
             <div className="fd-grid-2" style={{ marginBottom: '1.5rem' }}>
-              {/* Market Price Information */}
               <section className="fd-panel">
                 <div className="fd-panel__head">
                   <h2 className="fd-panel__title">Market Price Information</h2>
-                  <span className="badge badge-green">
-                    {latestRecord?.dataType || 'Recorded Market Data'}
+                  <span className={`badge ${getDataTypeBadgeStyle(latestRecord?.dataType)}`}>
+                    {latestRecord?.dataType || 'Sample / Illustrative Data'}
                   </span>
                 </div>
                 {latestRecord ? (
                   <div style={{ display: 'grid', gap: '0.75rem' }}>
                     <div className="pdp-specs-grid">
                       <div>
-                        <div className="passport-field__label">Latest Market Price</div>
+                        <div className="passport-field__label">Latest Mandi Average</div>
                         <div className="passport-field__value tabular-nums">
-                          ₹{latestRecord.marketPrice.toLocaleString('en-IN')} / {latestRecord.unit}
+                          {formatInr(latestRecord.marketPrice)} / {latestRecord.unit}
                         </div>
                       </div>
                       <div>
-                        <div className="passport-field__label">HarvestHub Listed Price</div>
+                        <div className="passport-field__label">HarvestHub Farm Price</div>
                         <div className="passport-field__value tabular-nums" style={{ color: 'var(--green-600)' }}>
-                          ₹{latestRecord.harvesthubPrice.toLocaleString('en-IN')} / {latestRecord.unit}
+                          {formatInr(latestRecord.harvesthubPrice)} / {latestRecord.unit}
                         </div>
                       </div>
                       <div>
@@ -219,6 +348,22 @@ export default function MarketPricesPage({
                           {latestRecord.lastUpdated}
                         </div>
                       </div>
+                      {latestRecord.minPrice !== null && latestRecord.maxPrice !== null && (
+                        <div>
+                          <div className="passport-field__label">APMC Min – Max Spread</div>
+                          <div className="passport-field__value tabular-nums">
+                            {formatInr(latestRecord.minPrice)} – {formatInr(latestRecord.maxPrice)}
+                          </div>
+                        </div>
+                      )}
+                      {latestRecord.syncedAt && (
+                        <div>
+                          <div className="passport-field__label">Last API Sync</div>
+                          <div className="passport-field__value tabular-nums">
+                            {new Date(latestRecord.syncedAt).toLocaleString()}
+                          </div>
+                        </div>
+                      )}
                     </div>
                     <div style={{ fontSize: '0.86rem', color: 'var(--ink-600)' }}>
                       <strong>Data Source:</strong> {latestRecord.dataSource}
@@ -227,31 +372,47 @@ export default function MarketPricesPage({
                 ) : null}
               </section>
 
-              {/* Historical Price Trend for Selected Product */}
               <section className="fd-panel">
                 <div className="fd-panel__head">
                   <h2 className="fd-panel__title">Historical Price Trend</h2>
-                  <span className="badge badge-cream">Market vs HarvestHub</span>
+                  <span className="badge badge-cream">Mandi Avg vs Farm Price</span>
                 </div>
-                <div className="fd-chart">
-                  {trendData.points.map((pt) => {
-                    const mH = Math.max(8, Math.round((pt.marketAvg / trendData.maxVal) * 100));
-                    const hH = Math.max(8, Math.round((pt.hhAvg / trendData.maxVal) * 100));
-                    return (
-                      <div key={pt.date} className="fd-chart-col">
-                        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 4, height: '100%', width: '100%', justifyContent: 'center' }}>
-                          <div style={{ width: 16, height: `${mH}%`, background: 'var(--gold-500)', borderRadius: '6px 6px 2px 2px' }} title={`Market: ₹${pt.marketAvg}`} />
-                          <div style={{ width: 16, height: `${hH}%`, background: 'var(--green-600)', borderRadius: '6px 6px 2px 2px' }} title={`HarvestHub: ₹${pt.hhAvg}`} />
-                        </div>
-                        <span style={{ fontSize: '0.7rem', color: 'var(--ink-600)' }}>{pt.date}</span>
-                      </div>
-                    );
-                  })}
-                </div>
+                {trendData.length === 0 ? (
+                  <p style={{ margin: 0, color: 'var(--ink-600)' }}>
+                    No historical trend data points available for this commodity yet.
+                  </p>
+                ) : (
+                  <div style={{ width: '100%', height: 260 }}>
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={trendData} margin={{ top: 10, right: 16, left: 0, bottom: 5 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                        <XAxis dataKey="date" tick={{ fontSize: 12, fill: '#4b5563' }} />
+                        <YAxis tick={{ fontSize: 12, fill: '#4b5563' }} />
+                        <Tooltip formatter={(val) => formatInr(val)} />
+                        <Legend />
+                        <Line
+                          type="monotone"
+                          dataKey="mandiAvg"
+                          name="Mandi Average"
+                          stroke="#d99b26"
+                          strokeWidth={2.5}
+                          dot={{ r: 4 }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="farmPrice"
+                          name="HarvestHub Farm Price"
+                          stroke="#2d7a4f"
+                          strokeWidth={2.5}
+                          dot={{ r: 4 }}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
               </section>
             </div>
 
-            {/* Price History Table */}
             <section className="fd-panel" style={{ marginBottom: '1.5rem' }}>
               <div className="fd-panel__head">
                 <h2 className="fd-panel__title">Price History ({historyRows.length})</h2>
@@ -263,10 +424,10 @@ export default function MarketPricesPage({
                       <th>Date</th>
                       <th>Market</th>
                       <th>Location</th>
-                      <th>Market Price</th>
+                      <th>Mandi Average</th>
                       <th>HarvestHub Price</th>
                       <th>Data Source</th>
-                      <th>Classification</th>
+                      <th>Feed Type</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -275,12 +436,16 @@ export default function MarketPricesPage({
                         <td className="tabular-nums">{hr.lastUpdated}</td>
                         <td>{hr.market}</td>
                         <td>{hr.location}</td>
-                        <td className="tabular-nums">₹{hr.marketPrice.toLocaleString('en-IN')}/{hr.unit}</td>
+                        <td className="tabular-nums">{formatInr(hr.marketPrice)}/{hr.unit}</td>
                         <td className="tabular-nums" style={{ fontWeight: 700, color: 'var(--green-600)' }}>
-                          ₹{hr.harvesthubPrice.toLocaleString('en-IN')}/{hr.unit}
+                          {formatInr(hr.harvesthubPrice)}/{hr.unit}
                         </td>
                         <td>{hr.dataSource}</td>
-                        <td><span className="badge badge-cream">{hr.dataType}</span></td>
+                        <td>
+                          <span className={`badge ${getDataTypeBadgeStyle(hr.dataType)}`}>
+                            {hr.dataType}
+                          </span>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -288,14 +453,13 @@ export default function MarketPricesPage({
               </div>
             </section>
 
-            {/* Farmer Listing Prices */}
             <section className="fd-panel">
               <div className="fd-panel__head">
                 <h2 className="fd-panel__title">Active Farmer Listing Prices ({matchingFarmerListings.length})</h2>
               </div>
               {matchingFarmerListings.length === 0 ? (
                 <p style={{ margin: 0, color: 'var(--ink-600)' }}>
-                  No active farmer product listings match "{selectedCommodity}" right now.
+                  No active farmer product listings match &quot;{selectedCommodity}&quot; right now.
                 </p>
               ) : (
                 <div className="price-table-wrap" style={{ boxShadow: 'none' }}>
@@ -322,7 +486,7 @@ export default function MarketPricesPage({
                           <td>{p.location}</td>
                           <td><span className="badge badge-gold">{p.qualityGrade}</span></td>
                           <td className="tabular-nums" style={{ fontWeight: 800, color: 'var(--green-600)' }}>
-                            ₹{Number(p.price).toLocaleString('en-IN')} / {p.unit}
+                            {formatInr(p.price)} / {p.unit}
                           </td>
                           <td>
                             <button
@@ -357,13 +521,28 @@ export default function MarketPricesPage({
           <div>
             <h1 className="page-banner__title">Agricultural Market Price Intelligence</h1>
             <p className="page-banner__sub">
-              Compare prices and make informed buying and selling decisions.
+              Compare HarvestHub farm-gate prices with regional APMC mandi benchmarks and historical trends.
             </p>
           </div>
-          <button type="button" className="btn btn-primary" onClick={onOpenAddPriceModal}>
-            <Plus size={16} />
-            Record Market Price
-          </button>
+          <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
+            {isAdmin && onSyncMarketPrices && (
+              <button
+                type="button"
+                className="btn btn-outline-light"
+                onClick={handleTriggerSync}
+                disabled={isSyncing}
+              >
+                <RefreshCw size={16} className={isSyncing ? 'spin' : ''} />
+                {isSyncing ? 'Syncing APMC Feed...' : 'Sync Live Mandi Prices'}
+              </button>
+            )}
+            {canRecordPrice && (
+              <button type="button" className="btn btn-primary" onClick={onOpenAddPriceModal}>
+                <Plus size={16} />
+                Record Market Price
+              </button>
+            )}
+          </div>
         </div>
       </section>
 
@@ -373,9 +552,27 @@ export default function MarketPricesPage({
           <div className="alert-banner alert-banner--success">
             <ShieldCheck size={19} style={{ flexShrink: 0, marginTop: 1 }} />
             <span>
-              <strong>Transparent Price Integrity:</strong> HarvestHub never presents fictional prices as verified live market data. Every comparison row clearly labels its data source, data classification (Recorded Market Data vs Illustrative Reference), and last updated date.
+              <strong>Transparent Price Integrity:</strong> Every row clearly distinguishes{' '}
+              <strong>Live APMC Feed</strong> (sourced from data.gov.in AGMARKNET when configured) from{' '}
+              <strong>Sample / Illustrative Data</strong>, showing exact data source and last-updated dates ({liveFeedCount} live APMC records currently stored).
             </span>
           </div>
+
+          {syncNotice && (
+            <div
+              className={`alert-banner ${
+                syncNotice.mode === 'live' ? 'alert-banner--success' : ''
+              }`}
+              role="status"
+            >
+              <Radio size={18} style={{ flexShrink: 0 }} />
+              <span>
+                {syncNotice.mode === 'live'
+                  ? `Live APMC Sync complete: ${syncNotice.synced} records processed (${syncNotice.inserted} new, ${syncNotice.updated} updated).`
+                  : `Fallback Notice: ${syncNotice.reason}`}
+              </span>
+            </div>
+          )}
 
           {/* 2. Search and Filters */}
           <section className="fd-panel">
@@ -422,11 +619,21 @@ export default function MarketPricesPage({
               </div>
 
               <div className="form-group">
-                <label className="form-label">Market</label>
+                <label className="form-label">Market / Mandi</label>
                 <select className="form-select" value={marketFilter} onChange={(e) => setMarketFilter(e.target.value)}>
                   {markets.map((m) => (
                     <option key={m} value={m}>{m === 'All' ? 'All Markets' : m}</option>
                   ))}
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Data Feed</label>
+                <select className="form-select" value={dataTypeFilter} onChange={(e) => setDataTypeFilter(e.target.value)}>
+                  <option value="All">All Data Sources</option>
+                  <option value="Live APMC Feed">Live APMC Feed</option>
+                  <option value="Verified Market Feed">Verified Market Feed</option>
+                  <option value="Sample / Illustrative Data">Sample / Illustrative Data</option>
                 </select>
               </div>
 
@@ -442,7 +649,133 @@ export default function MarketPricesPage({
             </div>
           </section>
 
-          {/* 3. Price Comparison Table */}
+          {/* 3. Recharts Visualizations */}
+          <div className="fd-grid-2">
+            {/* BarChart: HarvestHub Farm Price vs Mandi Average per commodity */}
+            <section className="fd-panel">
+              <div className="fd-panel__head">
+                <h2 className="fd-panel__title">HarvestHub Farm Price vs Mandi Average</h2>
+                <span className="badge badge-cream">₹ / Unit</span>
+              </div>
+              {productComparisonData.length === 0 ? (
+                <p style={{ margin: 0, color: 'var(--ink-600)' }}>
+                  No commodities match the active filters to compare.
+                </p>
+              ) : (
+                <div style={{ width: '100%', height: 290 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={productComparisonData}
+                      margin={{ top: 10, right: 16, left: 0, bottom: 20 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                      <XAxis
+                        dataKey="name"
+                        tick={{ fontSize: 11, fill: '#374151' }}
+                        interval={0}
+                        angle={-15}
+                        textAnchor="end"
+                        height={48}
+                      />
+                      <YAxis tick={{ fontSize: 11, fill: '#4b5563' }} />
+                      <Tooltip
+                        formatter={(val) => formatInr(val)}
+                        labelFormatter={(_label, items) => items?.[0]?.payload?.fullCommodity || _label}
+                      />
+                      <Legend />
+                      <Bar dataKey="mandiAvg" name="Mandi Average" fill="#d99b26" radius={[6, 6, 0, 0]} />
+                      <Bar dataKey="farmPrice" name="HarvestHub Farm Price" fill="#2d7a4f" radius={[6, 6, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </section>
+
+            {/* LineChart: Historical Price Trends (priceHistory) */}
+            <section className="fd-panel">
+              <div className="fd-panel__head" style={{ gap: '0.75rem', flexWrap: 'wrap' }}>
+                <h2 className="fd-panel__title">Historical Price Trends</h2>
+                {commodityOptions.length > 0 && (
+                  <select
+                    aria-label="Select commodity for historical trend"
+                    className="form-select"
+                    style={{ width: 'auto', minWidth: 190, padding: '0.35rem 0.65rem', fontSize: '0.84rem' }}
+                    value={chartCommodity}
+                    onChange={(e) => setChartCommodity(e.target.value)}
+                  >
+                    {commodityOptions.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              {trendData.length === 0 ? (
+                <p style={{ margin: 0, color: 'var(--ink-600)' }}>
+                  Record or sync APMC prices to view historical trends.
+                </p>
+              ) : (
+                <div style={{ width: '100%', height: 290 }}>
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={trendData} margin={{ top: 10, right: 16, left: 0, bottom: 5 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                      <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#4b5563' }} />
+                      <YAxis tick={{ fontSize: 11, fill: '#4b5563' }} />
+                      <Tooltip formatter={(val) => formatInr(val)} />
+                      <Legend />
+                      <Line
+                        type="monotone"
+                        dataKey="mandiAvg"
+                        name="Mandi Average"
+                        stroke="#d99b26"
+                        strokeWidth={2.5}
+                        dot={{ r: 4 }}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="farmPrice"
+                        name="HarvestHub Farm Price"
+                        stroke="#2d7a4f"
+                        strokeWidth={2.5}
+                        dot={{ r: 4 }}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Location-wise Comparison Chart */}
+          <section className="fd-panel">
+            <div className="fd-panel__head">
+              <h2 className="fd-panel__title">Location-wise Price Comparison</h2>
+              <span className="badge badge-green">Regional Averages</span>
+            </div>
+            {locationComparisonData.length === 0 ? (
+              <p style={{ margin: 0, color: 'var(--ink-600)' }}>
+                Record prices across locations to compare regional markets.
+              </p>
+            ) : (
+              <div style={{ width: '100%', height: 260 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={locationComparisonData} margin={{ top: 10, right: 16, left: 0, bottom: 5 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+                    <XAxis dataKey="location" tick={{ fontSize: 12, fill: '#374151' }} />
+                    <YAxis tick={{ fontSize: 11, fill: '#4b5563' }} />
+                    <Tooltip
+                      formatter={(val) => formatInr(val)}
+                      labelFormatter={(_label, items) => items?.[0]?.payload?.fullLocation || _label}
+                    />
+                    <Legend />
+                    <Bar dataKey="mandiAvg" name="Mandi Average" fill="#d99b26" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="farmPrice" name="HarvestHub Farm Price" fill="#1b4332" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </section>
+
+          {/* 4. Price Comparison Table */}
           <section className="fd-panel">
             <div className="fd-panel__head">
               <h2 className="fd-panel__title">Price Comparison ({filteredPrices.length})</h2>
@@ -456,26 +789,28 @@ export default function MarketPricesPage({
                 <div className="empty-state__icon">
                   <TrendingUp size={24} />
                 </div>
-                <h3 className="empty-state__title">No market price entries recorded yet</h3>
+                <h3 className="empty-state__title">No market price entries matched</h3>
                 <p className="empty-state__desc">
-                  Record verified mandi or regional market prices alongside HarvestHub farm-gate prices to populate comparison tables and trend charts.
+                  Adjust your filters or wait for an Admin APMC sync to view regional mandi benchmarks.
                 </p>
-                <button type="button" className="btn btn-primary" onClick={onOpenAddPriceModal}>
-                  <Plus size={16} /> Record Market Price
-                </button>
+                {canRecordPrice && (
+                  <button type="button" className="btn btn-primary" onClick={onOpenAddPriceModal}>
+                    <Plus size={16} /> Record Market Price
+                  </button>
+                )}
               </div>
             ) : (
               <div className="price-table-wrap" style={{ boxShadow: 'none' }}>
                 <table className="price-table">
                   <thead>
                     <tr>
-                      <th>Product Name</th>
+                      <th>Commodity</th>
                       <th>Location &amp; Market</th>
-                      <th>Market Price</th>
-                      <th>HarvestHub Listed Price</th>
-                      <th>Price Difference</th>
+                      <th>Mandi Average</th>
+                      <th>HarvestHub Farm Price</th>
+                      <th>Difference</th>
                       <th>Unit</th>
-                      <th>Source &amp; Type</th>
+                      <th>Source &amp; Classification</th>
                       <th>Last Updated</th>
                       <th>Details</th>
                     </tr>
@@ -487,35 +822,56 @@ export default function MarketPricesPage({
                         : 0;
                       return (
                         <tr key={row.id}>
-                          <td style={{ fontWeight: 700, color: 'var(--forest-900)' }}>{row.commodity}</td>
+                          <td>
+                            <div style={{ fontWeight: 700, color: 'var(--forest-900)' }}>{row.commodity}</div>
+                            {row.minPrice !== null && row.maxPrice !== null && (
+                              <div style={{ fontSize: '0.75rem', color: 'var(--ink-500)' }}>
+                                Range: {formatInr(row.minPrice)}–{formatInr(row.maxPrice)}
+                              </div>
+                            )}
+                          </td>
                           <td>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontWeight: 600 }}>
                               <MapPin size={13} color="var(--green-600)" /> {row.location}
                             </div>
                             <div style={{ fontSize: '0.78rem', color: 'var(--ink-600)' }}>{row.market}</div>
                           </td>
-                          <td className="tabular-nums">₹{row.marketPrice.toLocaleString('en-IN')}</td>
+                          <td className="tabular-nums">{formatInr(row.marketPrice)}</td>
                           <td className="tabular-nums" style={{ fontWeight: 800, color: 'var(--green-600)' }}>
-                            ₹{row.harvesthubPrice.toLocaleString('en-IN')}
+                            {row.harvesthubPrice > 0 ? formatInr(row.harvesthubPrice) : '—'}
                           </td>
                           <td>
-                            <span className={`badge ${row.diff >= 0 ? 'badge-green' : 'badge-gold'} tabular-nums`}>
-                              {row.diff >= 0 ? <TrendingDown size={13} /> : <TrendingUp size={13} />}
-                              {row.diff >= 0
-                                ? `₹${row.diff.toLocaleString('en-IN')} lower (${pct}%)`
-                                : `₹${Math.abs(row.diff).toLocaleString('en-IN')} higher`}
-                            </span>
+                            {row.harvesthubPrice > 0 ? (
+                              <span className={`badge ${row.diff >= 0 ? 'badge-green' : 'badge-gold'} tabular-nums`}>
+                                {row.diff >= 0 ? <TrendingDown size={13} /> : <TrendingUp size={13} />}
+                                {row.diff >= 0
+                                  ? `${formatInr(row.diff)} lower (${pct}%)`
+                                  : `${formatInr(Math.abs(row.diff))} higher`}
+                              </span>
+                            ) : (
+                              <span className="badge badge-cream">No farm listing</span>
+                            )}
                           </td>
                           <td>{row.unit}</td>
                           <td>
                             <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>{row.dataSource}</div>
-                            <span className={`badge ${row.dataType === 'Illustrative Sample' ? 'badge-gold' : 'badge-cream'}`} style={{ marginTop: 2 }}>
+                            <span
+                              className={`badge ${getDataTypeBadgeStyle(row.dataType)}`}
+                              style={{ marginTop: 2 }}
+                            >
                               {row.dataType}
                             </span>
                           </td>
                           <td className="tabular-nums" style={{ fontSize: '0.84rem' }}>
-                            <Calendar size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
-                            {row.lastUpdated}
+                            <div>
+                              <Calendar size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+                              {row.lastUpdated}
+                            </div>
+                            {row.syncedAt && (
+                              <div style={{ fontSize: '0.72rem', color: 'var(--ink-500)' }}>
+                                Synced {new Date(row.syncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              </div>
+                            )}
                           </td>
                           <td>
                             <button
@@ -531,101 +887,6 @@ export default function MarketPricesPage({
                     })}
                   </tbody>
                 </table>
-              </div>
-            )}
-          </section>
-
-          {/* 4. Charts */}
-          <div className="fd-grid-2">
-            {/* Historical Price Trends */}
-            <section className="fd-panel">
-              <div className="fd-panel__head">
-                <h2 className="fd-panel__title">Historical Price Trends</h2>
-                <div style={{ display: 'flex', gap: '0.45rem', fontSize: '0.75rem', fontWeight: 700 }}>
-                  <span style={{ color: 'var(--gold-600)' }}>■ Market Price</span>
-                  <span style={{ color: 'var(--green-600)' }}>■ HarvestHub</span>
-                </div>
-              </div>
-              {trendData.points.length === 0 ? (
-                <p style={{ margin: 0, color: 'var(--ink-600)' }}>
-                  Record price entries across dates to view historical price trends.
-                </p>
-              ) : (
-                <div className="fd-chart" role="img" aria-label="Historical price trend chart">
-                  {trendData.points.map((pt) => {
-                    const mH = Math.max(8, Math.round((pt.marketAvg / trendData.maxVal) * 100));
-                    const hH = Math.max(8, Math.round((pt.hhAvg / trendData.maxVal) * 100));
-                    return (
-                      <div key={pt.date} className="fd-chart-col">
-                        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 4, height: '100%', width: '100%', justifyContent: 'center' }}>
-                          <div style={{ width: 16, height: `${mH}%`, background: 'var(--gold-500)', borderRadius: '6px 6px 2px 2px' }} title={`Market Avg: ₹${pt.marketAvg}`} />
-                          <div style={{ width: 16, height: `${hH}%`, background: 'var(--green-600)', borderRadius: '6px 6px 2px 2px' }} title={`HarvestHub Avg: ₹${pt.hhAvg}`} />
-                        </div>
-                        <span style={{ fontSize: '0.7rem', color: 'var(--ink-600)' }}>{pt.date}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {/* Product Price Comparison Chart */}
-            <section className="fd-panel">
-              <div className="fd-panel__head">
-                <h2 className="fd-panel__title">Product Price Comparison</h2>
-                <span className="badge badge-cream">Per Unit ₹</span>
-              </div>
-              {productComparisonData.rows.length === 0 ? (
-                <p style={{ margin: 0, color: 'var(--ink-600)' }}>
-                  No products recorded for comparison yet.
-                </p>
-              ) : (
-                <div className="fd-chart" role="img" aria-label="Product price comparison chart">
-                  {productComparisonData.rows.map((r) => {
-                    const mH = Math.max(8, Math.round((r.marketPrice / productComparisonData.maxVal) * 100));
-                    const hH = Math.max(8, Math.round((r.harvesthubPrice / productComparisonData.maxVal) * 100));
-                    return (
-                      <div key={r.id} className="fd-chart-col">
-                        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 4, height: '100%', width: '100%', justifyContent: 'center' }}>
-                          <div style={{ width: 16, height: `${mH}%`, background: 'var(--gold-500)', borderRadius: '6px 6px 2px 2px' }} title={`Market: ₹${r.marketPrice}`} />
-                          <div style={{ width: 16, height: `${hH}%`, background: 'var(--green-600)', borderRadius: '6px 6px 2px 2px' }} title={`HarvestHub: ₹${r.harvesthubPrice}`} />
-                        </div>
-                        <span style={{ fontSize: '0.68rem', color: 'var(--ink-600)', textAlign: 'center' }}>
-                          {r.commodity.slice(0, 12)}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          </div>
-
-          {/* Location-wise Comparison Chart */}
-          <section className="fd-panel">
-            <div className="fd-panel__head">
-              <h2 className="fd-panel__title">Location-wise Price Comparison</h2>
-              <span className="badge badge-green">Regional Averages</span>
-            </div>
-            {locationComparisonData.rows.length === 0 ? (
-              <p style={{ margin: 0, color: 'var(--ink-600)' }}>
-                Record prices across locations to compare regional markets.
-              </p>
-            ) : (
-              <div className="fd-chart" role="img" aria-label="Location-wise price comparison chart">
-                {locationComparisonData.rows.map((row) => {
-                  const mH = Math.max(8, Math.round((row.marketAvg / locationComparisonData.maxVal) * 100));
-                  const hH = Math.max(8, Math.round((row.hhAvg / locationComparisonData.maxVal) * 100));
-                  return (
-                    <div key={row.location} className="fd-chart-col">
-                      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 5, height: '100%', width: '100%', justifyContent: 'center' }}>
-                        <div style={{ width: 20, height: `${mH}%`, background: 'var(--gold-500)', borderRadius: '6px 6px 2px 2px' }} title={`Market Avg: ₹${row.marketAvg}`} />
-                        <div style={{ width: 20, height: `${hH}%`, background: 'var(--green-600)', borderRadius: '6px 6px 2px 2px' }} title={`HarvestHub Avg: ₹${row.hhAvg}`} />
-                      </div>
-                      <span style={{ fontSize: '0.72rem', color: 'var(--ink-600)', textAlign: 'center' }}>{row.location}</span>
-                    </div>
-                  );
-                })}
               </div>
             )}
           </section>

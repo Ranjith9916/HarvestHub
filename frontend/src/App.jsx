@@ -1,6 +1,10 @@
 import React, { useState, useEffect, Suspense, lazy, useCallback, useRef } from 'react';
 import { CheckCircle2, AlertCircle, Loader2, X } from 'lucide-react';
-import { CATEGORIES, FARMER_IMAGE_PRESETS } from './data/marketplaceData';
+import {
+  CATEGORIES,
+  FARMER_IMAGE_PRESETS,
+  getBuyerUnitPrice,
+} from './data/marketplaceData';
 import api, { getAuthToken, setAuthToken } from './services/api';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
@@ -17,6 +21,8 @@ import {
   CartDrawer,
   ActionModal,
 } from './components/Modals';
+import ConfirmDialog from './components/ConfirmDialog';
+import EditProductModal from './components/EditProductModal';
 
 const FarmerDashboard = lazy(() => import('./components/FarmerDashboard'));
 const BuyerDashboard = lazy(() => import('./components/BuyerDashboard'));
@@ -199,8 +205,11 @@ export default function App() {
   const [marketPrices, setMarketPrices] = useState([]);
   const [users, setUsers] = useState([]);
   const [currentUser, setCurrentUser] = useState(null);
+  const currentUserRef = useRef(null);
+  currentUserRef.current = currentUser;
   const currentUserRoleRef = useRef(null);
   currentUserRoleRef.current = currentUser?.role || null;
+  const notifiedCancelIdsRef = useRef(new Set());
 
   // Cart & UI preferences persist locally across refreshes
   const [cart, setCart] = useState(() => readStorage('hh_cart', []));
@@ -226,11 +235,14 @@ export default function App() {
   });
 
   const [isBootstrapping, setIsBootstrapping] = useState(true);
+  const [apiConnectionError, setApiConnectionError] = useState('');
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [selectedProductId, setSelectedProductId] = useState(null);
   const [selectedGroupId, setSelectedGroupId] = useState(null);
   const [selectedHarvestId, setSelectedHarvestId] = useState(null);
   const [actionModal, setActionModal] = useState(null);
+  const [confirmDialog, setConfirmDialog] = useState(null);
+  const [editingProduct, setEditingProduct] = useState(null);
   const [toast, setToast] = useState(null);
 
   const showToast = useCallback((msg, kind = 'success') => {
@@ -262,15 +274,23 @@ export default function App() {
   }, []);
 
   const loadPublicData = useCallback(async () => {
-    const [prodRes, groupRes, harvestRes, srvRes, priceRes, catRes] =
-      await Promise.allSettled([
-        api.products.list({ includeInactive: 'true' }),
-        api.groupPurchases.list(),
-        api.harvests.list(),
-        api.services.list(),
-        api.marketPrices.list(),
-        api.categories.list(),
-      ]);
+    const results = await Promise.allSettled([
+      api.products.list({ includeInactive: 'true' }),
+      api.groupPurchases.list(),
+      api.harvests.list(),
+      api.services.list(),
+      api.marketPrices.list(),
+      api.categories.list(),
+    ]);
+    const [prodRes, groupRes, harvestRes, srvRes, priceRes, catRes] = results;
+
+    if (results.every((r) => r.status === 'rejected')) {
+      setApiConnectionError(
+        prodRes.reason?.message || 'Unable to connect to HarvestHub backend or database.'
+      );
+    } else {
+      setApiConnectionError('');
+    }
 
     if (prodRes.status === 'fulfilled') {
       const list = (prodRes.value.products || []).map(withId);
@@ -357,7 +377,24 @@ export default function App() {
 
     const orderRes = results[idx++];
     if (orderRes?.status === 'fulfilled') {
-      setOrders((orderRes.value.orders || []).map(normalizeOrder));
+      const normalizedOrders = (orderRes.value.orders || []).map(normalizeOrder);
+      setOrders(normalizedOrders);
+      if (user.role === 'Farmer') {
+        const pendingCancel = normalizedOrders.find(
+          (o) =>
+            o.cancellationStatus === 'Pending Farmer Verification' &&
+            !notifiedCancelIdsRef.current.has(o.id)
+        );
+        normalizedOrders
+          .filter((o) => o.cancellationStatus === 'Pending Farmer Verification')
+          .forEach((o) => notifiedCancelIdsRef.current.add(o.id));
+        if (pendingCancel) {
+          showToast(
+            `Order ${pendingCancel.id} was cancelled by ${pendingCancel.buyerName} (${pendingCancel.productsSummary}). Approve to add quantity back to product stock.`,
+            'error'
+          );
+        }
+      }
     }
 
     const bookingRes = results[idx++];
@@ -422,23 +459,30 @@ export default function App() {
 
     bootstrap();
 
-    // Sync public catalog when user returns to tab or switches windows so newly listed farmer products appear to everyone
-    const handleSyncOnFocus = () => {
-      if (document.visibilityState === 'visible') {
-        loadPublicData();
+    const syncAllData = () => {
+      loadPublicData();
+      if (currentUserRef.current) {
+        loadAuthenticatedData(currentUserRef.current);
       }
     };
-    window.addEventListener('focus', loadPublicData);
+
+    // Sync catalog and role orders when returning to tab or periodically so inventory deductions reflect immediately
+    const handleSyncOnFocus = () => {
+      if (document.visibilityState === 'visible') {
+        syncAllData();
+      }
+    };
+    window.addEventListener('focus', syncAllData);
     document.addEventListener('visibilitychange', handleSyncOnFocus);
     const intervalId = setInterval(() => {
       if (document.visibilityState === 'visible') {
-        loadPublicData();
+        syncAllData();
       }
-    }, 15000);
+    }, 8000);
 
     return () => {
       cancelled = true;
-      window.removeEventListener('focus', loadPublicData);
+      window.removeEventListener('focus', syncAllData);
       document.removeEventListener('visibilitychange', handleSyncOnFocus);
       clearInterval(intervalId);
     };
@@ -447,11 +491,38 @@ export default function App() {
   const bulkOrders = extractBulkOrders(wholesaleRequests);
 
   const handleNavigate = (pageId) => {
+    if (currentUserRef.current?.role === 'Retailer/Wholesaler' && pageId === 'services') {
+      return;
+    }
+    if (
+      currentUserRef.current?.role === 'Farmer' &&
+      ['wholesale', 'group-buying', 'pre-harvest'].includes(pageId)
+    ) {
+      return;
+    }
+    if (
+      currentUserRef.current?.role === 'Consumer/Buyer' &&
+      ['wholesale', 'pre-harvest', 'services'].includes(pageId)
+    ) {
+      return;
+    }
+    if (pageId === 'buyer-orders') {
+      setBuyerDashInitialTab('orders');
+      setActivePage('buyer-dashboard');
+      loadPublicData();
+      if (currentUserRef.current) {
+        loadAuthenticatedData(currentUserRef.current);
+      }
+      return;
+    }
     if (pageId === 'buyer-dashboard') setBuyerDashInitialTab('overview');
     if (pageId === 'group-buying') setSelectedGroupId(null);
     if (pageId === 'pre-harvest') setSelectedHarvestId(null);
     setActivePage(pageId);
     loadPublicData();
+    if (currentUserRef.current) {
+      loadAuthenticatedData(currentUserRef.current);
+    }
   };
 
   const handleOpenGroupDetails = (groupId) => {
@@ -560,14 +631,18 @@ export default function App() {
   };
 
   const handleAddToCart = (product, qty = 1) => {
+    const unitPrice = getBuyerUnitPrice(
+      product,
+      currentUserRef.current?.role === 'Retailer/Wholesaler'
+    );
     setCart((prev) => {
       const existing = prev.find((item) => item.id === product.id);
       if (existing) {
         return prev.map((item) =>
-          item.id === product.id ? { ...item, qty: item.qty + qty } : item
+          item.id === product.id ? { ...item, price: unitPrice, qty: item.qty + qty } : item
         );
       }
-      return [...prev, { ...product, qty }];
+      return [...prev, { ...product, price: unitPrice, qty }];
     });
     showToast(`Added ${qty} × ${product.name} to cart.`);
   };
@@ -732,6 +807,7 @@ export default function App() {
   const handleLogout = () => {
     setAuthToken('');
     setCurrentUser(null);
+    notifiedCancelIdsRef.current.clear();
     setOrders([]);
     setWholesaleRequests([]);
     setUsers([]);
@@ -1046,6 +1122,20 @@ export default function App() {
     }
   };
 
+  const handleUpdateProduct = async (id, payload) => {
+    try {
+      const res = await api.products.update(id, payload);
+      const updated = withId(res.product);
+      setProducts((prev) => prev.map((p) => (p.id === id ? updated : p)));
+      showToast(`Updated "${updated.name}" (${updated.availableQty} ${updated.unit} in stock).`);
+      return { ok: true, product: updated };
+    } catch (err) {
+      const msg = err.message || 'Failed to update product.';
+      showToast(msg, 'error');
+      return { ok: false, error: msg };
+    }
+  };
+
   const handleToggleProductStatus = async (id) => {
     try {
       const res = await api.products.toggleStatus(id);
@@ -1060,10 +1150,27 @@ export default function App() {
     try {
       await api.products.remove(id);
       setProducts((prev) => prev.filter((p) => p.id !== id));
+      if (selectedProductId === id) {
+        setSelectedProductId(null);
+        if (activePage === 'product-details') {
+          setActivePage('marketplace');
+        }
+      }
       showToast('Product removed.');
     } catch (err) {
       showToast(err.message || 'Failed to remove product.', 'error');
     }
+  };
+
+  const requestDeleteProduct = (product) => {
+    if (!product?.id) return;
+    setConfirmDialog({
+      title: 'Remove Product Listing',
+      message: `Remove "${product.name}" from your inventory and marketplace?`,
+      confirmLabel: 'Remove Product',
+      destructive: true,
+      onConfirm: () => handleDeleteProduct(product.id),
+    });
   };
 
   const handleAddHarvestFromDashboard = async (harvestData) => {
@@ -1139,9 +1246,54 @@ export default function App() {
       setOrders((prev) =>
         prev.map((o) => (o.id === id || o.rawId === backendId ? updated : o))
       );
+      if (mappedDelivery === 'Cancelled' || mappedPayment === 'failed') {
+        await loadPublicData();
+      }
       showToast(`Order ${id} marked ${mappedDelivery}.`);
     } catch (err) {
       showToast(err.message || 'Failed to update order status.', 'error');
+    }
+  };
+
+  const handleRequestOrderCancel = async (id, reason = '') => {
+    const target = orders.find((o) => o.id === id || o.rawId === id);
+    const backendId = target?.rawId || id;
+    try {
+      const res = await api.orders.requestCancel(backendId, { reason });
+      const updated = normalizeOrder(res.order);
+      setOrders((prev) =>
+        prev.map((o) => (o.id === id || o.rawId === backendId ? updated : o))
+      );
+      showToast(
+        `Cancellation requested for ${id}. Product stock will return once verified by the Farmer.`
+      );
+    } catch (err) {
+      showToast(err.message || 'Unable to request order cancellation.', 'error');
+    }
+  };
+
+  const handleVerifyOrderCancellation = async (id, decision) => {
+    const target = orders.find((o) => o.id === id || o.rawId === id);
+    const backendId = target?.rawId || id;
+    try {
+      const res = await api.orders.verifyCancel(backendId, { decision });
+      const updated = normalizeOrder(res.order);
+      setOrders((prev) =>
+        prev.map((o) => (o.id === id || o.rawId === backendId ? updated : o))
+      );
+      if (decision === 'approve') {
+        await Promise.all([
+          loadPublicData(),
+          currentUserRef.current ? loadAuthenticatedData(currentUserRef.current) : Promise.resolve(),
+        ]);
+        showToast(
+          `Cancellation approved for ${id}. Ordered quantity added back to your listed product.`
+        );
+      } else {
+        showToast(`Cancellation request declined for ${id}. Order remains active.`);
+      }
+    } catch (err) {
+      showToast(err.message || 'Unable to verify cancellation request.', 'error');
     }
   };
 
@@ -1289,7 +1441,9 @@ export default function App() {
       const normalizedDataType =
         form.dataType === 'Illustrative Sample' || form.dataType === 'Sample / Illustrative Data'
           ? 'Sample / Illustrative Data'
-          : 'Verified Market Feed';
+          : form.dataType === 'Live APMC Feed'
+            ? 'Live APMC Feed'
+            : 'Verified Market Feed';
       try {
         const res = await api.marketPrices.create({
           commodity: form.commodity.trim(),
@@ -1400,12 +1554,59 @@ export default function App() {
     }
   };
 
+  const handleSyncMarketPrices = useCallback(async () => {
+    try {
+      const res = await api.marketPrices.syncMarketPrices();
+      if (Array.isArray(res.marketPrices)) {
+        setMarketPrices(res.marketPrices.map(withId));
+      }
+      if (res.mode === 'fallback') {
+        showToast(
+          res.reason || 'DATA_GOV_API_KEY is not configured. Showing existing benchmark records.',
+          'error'
+        );
+      } else {
+        showToast(
+          `Synced ${res.synced || 0} live APMC mandi prices (${res.inserted || 0} added, ${res.updated || 0} updated).`
+        );
+      }
+      return res;
+    } catch (err) {
+      const msg = err.message || 'Unable to sync APMC mandi prices.';
+      showToast(msg, 'error');
+      return { ok: false, mode: 'error', reason: msg };
+    }
+  }, [showToast]);
+
   const cartCount = cart.reduce((sum, item) => sum + item.qty, 0);
   const selectedProduct = products.find((p) => p.id === selectedProductId) || null;
   const activeProducts = products.filter(
     (p) => p.status !== 'paused' && p.moderationStatus !== 'Flagged'
   );
   const isFarmerUser = currentUser?.role === 'Farmer';
+  const isWholesalerUser = currentUser?.role === 'Retailer/Wholesaler';
+  const isCustomerUser = currentUser?.role === 'Consumer/Buyer';
+  const customerLocation = buyerProfile?.city || currentUser?.location || '';
+
+  useEffect(() => {
+    if (products.length === 0) return;
+    setCart((prev) => {
+      let changed = false;
+      const next = prev.map((item) => {
+        const live = products.find((p) => p.id === item.id);
+        if (!live) return item;
+        const targetPrice = getBuyerUnitPrice(live, isWholesalerUser);
+        if (Number(item.price) !== targetPrice) {
+          changed = true;
+          return { ...item, price: targetPrice };
+        }
+        return item;
+      });
+      return changed ? next : prev;
+    });
+  }, [products, isWholesalerUser]);
+  const canListProduct =
+    currentUser?.role === 'Farmer' || currentUser?.role === 'Admin';
   const farmerProducts = isFarmerUser
     ? products.filter((p) => !p.farmerId || p.farmerId === currentUser.id)
     : products;
@@ -1456,6 +1657,7 @@ export default function App() {
           currentUser={currentUser}
           products={farmerProducts}
           onAddProduct={handleAddProductFromDashboard}
+          onUpdateProduct={handleUpdateProduct}
           onToggleProductStatus={handleToggleProductStatus}
           onDeleteProduct={handleDeleteProduct}
           upcomingHarvests={upcomingHarvests}
@@ -1465,6 +1667,7 @@ export default function App() {
           onUpdateReservationStatus={handleUpdateReservationStatus}
           orders={orders}
           onUpdateOrderStatus={handleUpdateOrderStatus}
+          onVerifyCancellation={handleVerifyOrderCancellation}
           groupBuys={groupBuys}
           onOpenModal={setActionModal}
           reviews={reviews}
@@ -1506,6 +1709,7 @@ export default function App() {
           onAddToCart={handleAddToCart}
           onPlaceOrder={handlePlaceOrder}
           orders={orders}
+          onCancelOrder={handleRequestOrderCancel}
           groupBuys={groupBuys}
           joinedGroups={joinedGroups}
           onOpenModal={setActionModal}
@@ -1587,6 +1791,7 @@ export default function App() {
             showToast('Service provider profile saved.');
           }}
           onBackToMarketplace={() => handleNavigate('services')}
+          onGoHome={() => handleNavigate('home')}
         />
 
         <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
@@ -1603,6 +1808,15 @@ export default function App() {
         onSearchChange={setSearchQuery}
         onSearchSubmit={handleSearchSubmit}
         cartCount={cartCount}
+        orderCount={
+          currentUser?.role === 'Consumer/Buyer'
+            ? orders.filter(
+                (o) =>
+                  !['Cancelled', 'Rejected'].includes(o.deliveryStatus) &&
+                  !['Pending Farmer Verification', 'Approved'].includes(o.cancellationStatus)
+              ).length
+            : 0
+        }
         onOpenCart={() => setIsCartOpen(true)}
         onOpenAuth={handleOpenAuthPage}
         currentUser={currentUser}
@@ -1628,6 +1842,43 @@ export default function App() {
         </div>
       )}
 
+      {!isBootstrapping && apiConnectionError && (
+        <div
+          role="alert"
+          style={{
+            background: '#fef2f2',
+            borderBottom: '1px solid #fecaca',
+            padding: '0.65rem 1rem',
+            fontSize: '0.86rem',
+            color: '#991b1b',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+          }}
+        >
+          <AlertCircle size={16} />
+          <span>
+            <strong>Database Connection Issue:</strong> {apiConnectionError}
+          </span>
+          <button
+            type="button"
+            className="btn btn--outline btn--sm"
+            style={{
+              background: '#fff',
+              borderColor: '#fca5a5',
+              color: '#991b1b',
+              padding: '0.25rem 0.75rem',
+              fontSize: '0.8rem',
+            }}
+            onClick={() => loadPublicData()}
+          >
+            Retry Connection
+          </button>
+        </div>
+      )}
+
       <div style={{ flex: 1 }}>
         {activePage === 'home' && (
           <HomePage
@@ -1647,6 +1898,13 @@ export default function App() {
             onOpenGroupDetails={handleOpenGroupDetails}
             onOpenHarvestBooking={handleOpenHarvestBooking}
             onJoinAsFarmer={() => handleOpenAuthPage('farmer')}
+            canListProduct={canListProduct}
+            isWholesaler={isWholesalerUser}
+            isFarmerUser={isFarmerUser}
+            isCustomerUser={isCustomerUser}
+            customerLocation={customerLocation}
+            onEditProduct={isFarmerUser ? setEditingProduct : null}
+            onRemoveProduct={isFarmerUser ? requestDeleteProduct : null}
           />
         )}
 
@@ -1674,6 +1932,12 @@ export default function App() {
             onViewProduct={handleViewProduct}
             onAddToCart={isFarmerUser ? null : handleAddToCart}
             onOpenModal={setActionModal}
+            canListProduct={canListProduct}
+            isWholesaler={isWholesalerUser}
+            isCustomerUser={isCustomerUser}
+            customerLocation={customerLocation}
+            onEditProduct={isFarmerUser ? setEditingProduct : null}
+            onRemoveProduct={isFarmerUser ? requestDeleteProduct : null}
           />
         )}
 
@@ -1687,18 +1951,25 @@ export default function App() {
             onAddToCart={isFarmerUser ? null : handleAddToCart}
             onBuyNow={isFarmerUser ? null : handleBuyNow}
             onViewProduct={handleViewProduct}
+            isWholesaler={isWholesalerUser}
+            onEditProduct={isFarmerUser ? setEditingProduct : null}
+            onRemoveProduct={isFarmerUser ? requestDeleteProduct : null}
           />
         )}
 
-        {activePage === 'wholesale' && (
+        {activePage === 'wholesale' && !isFarmerUser && !isCustomerUser && (
           <WholesalePage
             products={activeProducts}
             wholesaleRequests={wholesaleRequests}
             onOpenModal={setActionModal}
+            canListProduct={canListProduct}
+            isWholesaler={isWholesalerUser}
+            onEditProduct={isFarmerUser ? setEditingProduct : null}
+            onRemoveProduct={isFarmerUser ? requestDeleteProduct : null}
           />
         )}
 
-        {activePage === 'group-buying' && (
+        {activePage === 'group-buying' && !isFarmerUser && (
           <GroupBuyingPage
             groupBuys={groupBuys}
             onJoinGroup={handleJoinGroupPool}
@@ -1707,7 +1978,7 @@ export default function App() {
           />
         )}
 
-        {activePage === 'pre-harvest' && (
+        {activePage === 'pre-harvest' && !isFarmerUser && !isCustomerUser && (
           <PreHarvestPage
             upcomingHarvests={upcomingHarvests}
             preBookings={preBookings}
@@ -1717,7 +1988,7 @@ export default function App() {
           />
         )}
 
-        {activePage === 'services' && (
+        {activePage === 'services' && !isWholesalerUser && !isCustomerUser && (
           <ServicesMarketplacePage
             services={serviceProviders}
             serviceReviews={serviceReviews}
@@ -1725,6 +1996,9 @@ export default function App() {
             onBookService={handleBookService}
             onOpenAddServiceModal={() => setActionModal({ type: 'add-service-provider' })}
             onOpenProviderDashboard={() => handleNavigate('service-provider-dashboard')}
+            isCustomerUser={isCustomerUser}
+            customerLocation={customerLocation}
+            canManageServices={!isCustomerUser}
           />
         )}
 
@@ -1732,7 +2006,9 @@ export default function App() {
           <MarketPricesPage
             marketPrices={marketPrices}
             products={activeProducts}
+            currentUser={currentUser}
             onOpenAddPriceModal={() => setActionModal({ type: 'add-price' })}
+            onSyncMarketPrices={handleSyncMarketPrices}
             onViewProduct={handleViewProduct}
           />
         )}
@@ -1740,6 +2016,9 @@ export default function App() {
 
       <Footer
         onNavigate={handleNavigate}
+        isWholesaler={isWholesalerUser}
+        isFarmerUser={isFarmerUser}
+        isCustomerUser={isCustomerUser}
         onOpenInfo={(key) =>
           setActionModal({ type: 'info', item: INFO_CONTENT[key] })
         }
@@ -1760,6 +2039,17 @@ export default function App() {
         modalState={actionModal}
         onClose={() => setActionModal(null)}
         onSubmitAction={handleActionSubmit}
+      />
+
+      <ConfirmDialog
+        dialog={confirmDialog}
+        onClose={() => setConfirmDialog(null)}
+      />
+
+      <EditProductModal
+        product={editingProduct}
+        onClose={() => setEditingProduct(null)}
+        onSave={handleUpdateProduct}
       />
 
       <ToastBanner toast={toast} onDismiss={() => setToast(null)} />

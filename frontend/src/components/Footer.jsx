@@ -1,7 +1,13 @@
 import React from 'react';
 import { Leaf } from 'lucide-react';
 
-export default function Footer({ onNavigate, onOpenInfo }) {
+export default function Footer({
+  onNavigate,
+  onOpenInfo,
+  isWholesaler = false,
+  isFarmerUser = false,
+  isCustomerUser = false,
+}) {
   return (
     <footer className="footer">
       <div className="container">
@@ -84,24 +90,33 @@ export default function Footer({ onNavigate, onOpenInfo }) {
                   Browse Products
                 </button>
               </li>
-              <li>
-                <button type="button" className="footer__link" onClick={() => onNavigate('wholesale')}>
-                  Wholesale Marketplace
-                </button>
-              </li>
-              <li>
-                <button type="button" className="footer__link" onClick={() => onNavigate('group-buying')}>
-                  Group Buying
-                </button>
-              </li>
-              <li>
-                <button type="button" className="footer__link" onClick={() => onNavigate('pre-harvest')}>
-                  Pre-Harvest Booking
-                </button>
-              </li>
+              {!isFarmerUser && (
+                <>
+                  {!isCustomerUser && (
+                    <li>
+                      <button type="button" className="footer__link" onClick={() => onNavigate('wholesale')}>
+                        Wholesale Marketplace
+                      </button>
+                    </li>
+                  )}
+                  <li>
+                    <button type="button" className="footer__link" onClick={() => onNavigate('group-buying')}>
+                      Group Buying
+                    </button>
+                  </li>
+                  {!isCustomerUser && (
+                    <li>
+                      <button type="button" className="footer__link" onClick={() => onNavigate('pre-harvest')}>
+                        Pre-Harvest Booking
+                      </button>
+                    </li>
+                  )}
+                </>
+              )}
             </ul>
           </div>
 
+          {!isWholesaler && !isCustomerUser && (
           <div>
             <h4 className="footer__heading">Services</h4>
             <ul className="footer__list">
@@ -127,6 +142,7 @@ export default function Footer({ onNavigate, onOpenInfo }) {
               </li>
             </ul>
           </div>
+          )}
 
           <div>
             <h4 className="footer__heading">Support &amp; Legal</h4>

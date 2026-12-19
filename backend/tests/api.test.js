@@ -3,6 +3,7 @@ const app = require('../src/app');
 const { Product } = require('../../database/models/Product');
 const { Order } = require('../../database/models/Order');
 const { User } = require('../../database/models/User');
+const MarketPrice = require('../../database/models/MarketPrice');
 const { runSeed } = require('../../database/seed');
 
 async function registerUser(overrides = {}) {
@@ -709,13 +710,16 @@ describe('HarvestHub Backend API Integration Tests', () => {
       .set('Authorization', `Bearer ${otherFarmer.body.token}`);
     expect(hijackDelete.status).toBe(403);
 
-    // Owner updates price & toggles paused status (hidden from default public listing)
+    // Owner updates price & adds extra stock via addQty without overwriting omitted fields
     const ownerPatch = await request(app)
       .patch(`/api/v1/products/${productId}`)
       .set('Authorization', `Bearer ${ownerFarmer.body.token}`)
-      .send({ price: 80 });
+      .send({ price: 80, addQty: 30 });
     expect(ownerPatch.status).toBe(200);
     expect(ownerPatch.body.product.price).toBe(80);
+    expect(ownerPatch.body.product.availableQty).toBe(180);
+    expect(ownerPatch.body.product.minOrderQty).toBe(5);
+    expect(ownerPatch.body.product.description).toBe('Stone-cleaned ragi millet grain.');
 
     const pauseRes = await request(app)
       .patch(`/api/v1/products/${productId}/status`)
@@ -841,5 +845,308 @@ describe('HarvestHub Backend API Integration Tests', () => {
       .send({ status: 'Cancelled' });
     expect(cancelResv.status).toBe(200);
     expect(cancelResv.body.harvest.availableQty).toBe(50);
+  });
+
+  test('APMC Mandi Price Sync enforces Admin RBAC, falls back cleanly without API key, and deduplicates mocked live upserts', async () => {
+    const seedSummary = await runSeed();
+    const adminLogin = await request(app).post('/api/v1/auth/login').send({
+      identifier: seedSummary.adminEmail,
+      password: process.env.ADMIN_PASSWORD || 'ChangeMeAdmin123!',
+      expectedRole: 'Admin',
+    });
+    const adminToken = adminLogin.body.token;
+
+    const buyer = await registerUser({
+      name: 'Mandi NonAdmin Buyer',
+      role: 'Consumer/Buyer',
+    });
+
+    // Non-admin must receive 403
+    const forbiddenSync = await request(app)
+      .post('/api/v1/market-prices/sync')
+      .set('Authorization', `Bearer ${buyer.body.token}`);
+    expect(forbiddenSync.status).toBe(403);
+    expect(forbiddenSync.body.ok).toBe(false);
+
+    // Unconfigured DATA_GOV_API_KEY triggers graceful fallback without crashing
+    const prevKey = process.env.DATA_GOV_API_KEY;
+    delete process.env.DATA_GOV_API_KEY;
+    try {
+      const fallbackRes = await request(app)
+        .post('/api/v1/market-prices/sync')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(fallbackRes.status).toBe(200);
+      expect(fallbackRes.body.ok).toBe(true);
+      expect(fallbackRes.body.mode).toBe('fallback');
+      expect(fallbackRes.body.synced).toBe(0);
+      expect(fallbackRes.body.reason).toMatch(/DATA_GOV_API_KEY/i);
+
+      // Mocked global.fetch returns deterministic AGMARKNET payload -> live upsert
+      process.env.DATA_GOV_API_KEY = 'test-mock-agmarknet-key';
+      const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          records: [
+            {
+              state: 'Maharashtra',
+              district: 'Nashik',
+              market: 'Lasalgaon',
+              commodity: 'Onion',
+              arrival_date: '17/12/2026',
+              min_price: '1800',
+              max_price: '2450',
+              modal_price: '2150',
+            },
+            {
+              state: 'Karnataka',
+              district: 'Kolar',
+              market: 'Kolar APMC',
+              commodity: 'Tomato',
+              arrival_date: '17/12/2026',
+              min_price: '2000',
+              max_price: '2600',
+              modal_price: '2300',
+            },
+          ],
+        }),
+      });
+
+      try {
+        const liveFirst = await request(app)
+          .post('/api/v1/market-prices/sync')
+          .set('Authorization', `Bearer ${adminToken}`);
+        expect(liveFirst.status).toBe(200);
+        expect(liveFirst.body.mode).toBe('live');
+        expect(liveFirst.body.inserted).toBe(2);
+        expect(liveFirst.body.updated).toBe(0);
+        expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+        // Re-running sync on same day must update in-place without duplicates
+        const liveSecond = await request(app)
+          .post('/api/v1/market-prices/sync')
+          .set('Authorization', `Bearer ${adminToken}`);
+        expect(liveSecond.status).toBe(200);
+        expect(liveSecond.body.mode).toBe('live');
+        expect(liveSecond.body.inserted).toBe(0);
+        expect(liveSecond.body.updated).toBe(2);
+
+        const liveDocs = await MarketPrice.find({ dataType: 'Live APMC Feed' });
+        expect(liveDocs).toHaveLength(2);
+        const onionDoc = liveDocs.find((d) => d.commodity === 'Onion');
+        expect(onionDoc.state).toBe('Maharashtra');
+        expect(onionDoc.district).toBe('Nashik');
+        expect(onionDoc.modalPrice).toBe(2150);
+        expect(onionDoc.priceHistory).toHaveLength(1);
+        expect(onionDoc.syncedAt).toBeInstanceOf(Date);
+
+        // Query filters on GET /api/v1/market-prices
+        const filteredLive = await request(app)
+          .get('/api/v1/market-prices')
+          .query({ dataType: 'Live APMC Feed', commodity: 'Onion' });
+        expect(filteredLive.status).toBe(200);
+        expect(filteredLive.body.count).toBe(1);
+        expect(filteredLive.body.marketPrices[0].market).toBe('Lasalgaon');
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    } finally {
+      if (prevKey !== undefined) {
+        process.env.DATA_GOV_API_KEY = prevKey;
+      } else {
+        delete process.env.DATA_GOV_API_KEY;
+      }
+    }
+  });
+
+  test('Buyer order cancellation requests hold inventory until Farmer verifies, then atomically restore product quantity', async () => {
+    const ownerFarmer = await registerUser({
+      name: 'Cancel Verify Farmer',
+      role: 'Farmer',
+      farmName: 'Verify Farms',
+    });
+    const otherFarmer = await registerUser({
+      name: 'Unrelated Farmer',
+      role: 'Farmer',
+      farmName: 'Other Farms',
+    });
+    const buyer = await registerUser({
+      name: 'Cancel Request Buyer',
+      role: 'Consumer/Buyer',
+    });
+
+    const prodRes = await request(app)
+      .post('/api/v1/products')
+      .set('Authorization', `Bearer ${ownerFarmer.body.token}`)
+      .send({
+        name: 'Verify Harvest Carrots',
+        category: 'Vegetables',
+        price: 40,
+        unit: 'kg',
+        availableQty: 50,
+        location: 'Ooty, Tamil Nadu',
+      });
+    expect(prodRes.status).toBe(201);
+    const productId = prodRes.body.product._id;
+
+    // Order 10 kg -> stock drops 50 -> 40
+    const orderRes = await request(app)
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${buyer.body.token}`)
+      .send({
+        buyerContact: '9876543210',
+        deliveryAddress: '10 Anna Salai, Chennai',
+        paymentMethod: 'Demo UPI',
+        items: [{ productId, qty: 10 }],
+      });
+    expect(orderRes.status).toBe(201);
+    const orderId = orderRes.body.order._id;
+    expect((await Product.findById(productId)).availableQty).toBe(40);
+
+    // Buyer requests cancellation -> pending verification; stock stays 40
+    const cancelReq = await request(app)
+      .post(`/api/v1/orders/${orderId}/cancel`)
+      .set('Authorization', `Bearer ${buyer.body.token}`)
+      .send({ reason: 'Changed delivery schedule' });
+    expect(cancelReq.status).toBe(200);
+    expect(cancelReq.body.order.cancellationStatus).toBe('Pending Farmer Verification');
+    expect(cancelReq.body.order.stockRestored).toBe(false);
+    expect((await Product.findById(productId)).availableQty).toBe(40);
+
+    // Buyer or unrelated farmer cannot verify cancellation
+    const buyerVerifyAttempt = await request(app)
+      .patch(`/api/v1/orders/${orderId}/cancel-verify`)
+      .set('Authorization', `Bearer ${buyer.body.token}`)
+      .send({ decision: 'approve' });
+    expect(buyerVerifyAttempt.status).toBe(403);
+
+    const unrelatedVerifyAttempt = await request(app)
+      .patch(`/api/v1/orders/${orderId}/cancel-verify`)
+      .set('Authorization', `Bearer ${otherFarmer.body.token}`)
+      .send({ decision: 'approve' });
+    expect(unrelatedVerifyAttempt.status).toBe(403);
+
+    // Farmer rejects first cancellation request -> stock stays 40
+    const rejectVerify = await request(app)
+      .patch(`/api/v1/orders/${orderId}/cancel-verify`)
+      .set('Authorization', `Bearer ${ownerFarmer.body.token}`)
+      .send({ decision: 'reject', note: 'Already packed for dispatch' });
+    expect(rejectVerify.status).toBe(200);
+    expect(rejectVerify.body.order.cancellationStatus).toBe('Rejected');
+    expect(rejectVerify.body.order.deliveryStatus).toBe('Payment Confirmed');
+    expect((await Product.findById(productId)).availableQty).toBe(40);
+
+    // Place second order of 10 kg -> 40 -> 30, buyer cancels, farmer approves -> restores back to 40
+    const order2 = await request(app)
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${buyer.body.token}`)
+      .send({
+        buyerContact: '9876543210',
+        deliveryAddress: '10 Anna Salai, Chennai',
+        paymentMethod: 'Demo Card',
+        items: [{ productId, qty: 10 }],
+      });
+    expect(order2.status).toBe(201);
+    const order2Id = order2.body.order._id;
+    expect((await Product.findById(productId)).availableQty).toBe(30);
+
+    await request(app)
+      .post(`/api/v1/orders/${order2Id}/cancel`)
+      .set('Authorization', `Bearer ${buyer.body.token}`)
+      .send({ reason: 'Ordered twice by mistake' });
+    expect((await Product.findById(productId)).availableQty).toBe(30);
+
+    const approveVerify = await request(app)
+      .patch(`/api/v1/orders/${order2Id}/cancel-verify`)
+      .set('Authorization', `Bearer ${ownerFarmer.body.token}`)
+      .send({ decision: 'approve' });
+    expect(approveVerify.status).toBe(200);
+    expect(approveVerify.body.order.deliveryStatus).toBe('Cancelled');
+    expect(approveVerify.body.order.cancellationStatus).toBe('Approved');
+    expect(approveVerify.body.order.stockRestored).toBe(true);
+    expect((await Product.findById(productId)).availableQty).toBe(40);
+
+    // Second approval attempt cannot double-restore stock
+    const repeatVerify = await request(app)
+      .patch(`/api/v1/orders/${order2Id}/cancel-verify`)
+      .set('Authorization', `Bearer ${ownerFarmer.body.token}`)
+      .send({ decision: 'approve' });
+    expect(repeatVerify.status).toBe(400);
+    expect((await Product.findById(productId)).availableQty).toBe(40);
+  });
+
+  test('Wholesaler accounts receive auto-derived or explicit wholesale pricing lower than customer retail pricing', async () => {
+    const farmer = await registerUser({
+      name: 'Wholesale Tier Farmer',
+      role: 'Farmer',
+      farmName: 'Bulk Harvest Estate',
+    });
+    const buyer = await registerUser({
+      name: 'Regular Retail Customer',
+      role: 'Consumer/Buyer',
+    });
+    const wholesaler = await registerUser({
+      name: 'Wholesale Trade Account',
+      role: 'Retailer/Wholesaler',
+    });
+
+    // Publish without explicit wholesaleRate -> backend auto-computes 15% bulk discount (100 -> 85)
+    const prodRes = await request(app)
+      .post('/api/v1/products')
+      .set('Authorization', `Bearer ${farmer.body.token}`)
+      .send({
+        name: 'Bulk Export Onions',
+        category: 'Vegetables',
+        price: 100,
+        unit: 'kg',
+        availableQty: 200,
+        location: 'Nashik, Maharashtra',
+      });
+    expect(prodRes.status).toBe(201);
+    expect(prodRes.body.product.price).toBe(100);
+    expect(prodRes.body.product.wholesaleRate).toBe(85);
+    expect(prodRes.body.product.minOrderQty).toBe(1);
+    expect(prodRes.body.product.minBulkQty).toBe(10);
+    const productId = prodRes.body.product._id;
+
+    // Customer pays retail price (100 * 10 = 1000)
+    const customerOrder = await request(app)
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${buyer.body.token}`)
+      .send({
+        buyerContact: '9876543210',
+        deliveryAddress: '10 MG Road, Pune',
+        paymentMethod: 'Demo UPI',
+        items: [{ productId, qty: 10 }],
+      });
+    expect(customerOrder.status).toBe(201);
+    expect(customerOrder.body.order.items[0].price).toBe(100);
+    expect(customerOrder.body.order.subtotal).toBe(1000);
+
+    // Wholesaler ordering below minBulkQty (5 < 10) is rejected with 400
+    const belowWholesaleMin = await request(app)
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${wholesaler.body.token}`)
+      .send({
+        buyerContact: '9876500001',
+        deliveryAddress: 'APMC Trade Yard, Mumbai',
+        paymentMethod: 'Demo UPI',
+        items: [{ productId, qty: 5 }],
+      });
+    expect(belowWholesaleMin.status).toBe(400);
+
+    // Wholesaler ordering >= minBulkQty pays wholesaleRate (85 * 10 = 850)
+    const wholesaleOrder = await request(app)
+      .post('/api/v1/orders')
+      .set('Authorization', `Bearer ${wholesaler.body.token}`)
+      .send({
+        buyerContact: '9876500001',
+        deliveryAddress: 'APMC Trade Yard, Mumbai',
+        paymentMethod: 'Demo UPI',
+        items: [{ productId, qty: 10 }],
+      });
+    expect(wholesaleOrder.status).toBe(201);
+    expect(wholesaleOrder.body.order.items[0].price).toBe(85);
+    expect(wholesaleOrder.body.order.subtotal).toBe(850);
   });
 });

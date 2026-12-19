@@ -25,7 +25,7 @@ Agricultural trade often suffers from fragmented intermediaries, opaque farm-gat
 - **Marketplace Filtering & Views**: Filter by crop category, farm location, price range, quality grade, and organic status; sort by price, popularity, or newest; toggle grid/list layouts.
 - **Group Buying**: Create collective buying pools with target quantities and closing dates; buyers join pools with atomic remaining-capacity checks (`joinedQty + quantity <= requiredQty`). Pools automatically transition to `Funded` once target quantity is reached.
 - **Pre-Harvest Booking**: Farmers publish expected crop yields and pre-book pricing; buyers reserve upcoming quantities with atomic availability validation before the expected harvest date.
-- **Market Price Intelligence**: Filterable comparison table and trend view contrasting HarvestHub listed farm prices against reference mandi averages, labeled transparently with data source, last updated date, and `Sample / Illustrative Data` vs. `Verified Market Feed`.
+- **Market Price Intelligence**: Recharts `BarChart` and `LineChart` visualizations plus a filterable comparison table contrasting HarvestHub farm-gate prices against mandi averages, with optional daily/on-demand `data.gov.in` AGMARKNET APMC sync (`Live APMC Feed` vs. `Verified Market Feed` vs. `Sample / Illustrative Data`) and source/last-updated timestamps.
 - **Simulated Payments & Order Tracking**: Supports `Demo UPI`, `Demo Card`, and `Cash on Delivery` (no real payment credentials collected) with atomic `$gte` stock deduction, stock rollback on failed/cancelled payments, and 6-stage tracking (`Order Placed` -> `Payment Confirmed` -> `Farmer Processing` -> `Ready for Dispatch` -> `Out for Delivery` -> `Delivered`).
 
 ### Role-Specific Workflows
@@ -41,8 +41,8 @@ Agricultural trade often suffers from fragmented intermediaries, opaque farm-gat
 
 | Layer | Technologies |
 | :--- | :--- |
-| **Frontend** | React.js (`^18.3.1`), Vite (`^5.4.11`), Lucide React (`^0.468.0`), Custom CSS Design System |
-| **Backend** | Node.js (`v24+`), Express.js (`^4.21.2`), Mongoose (`^8.9.5`) |
+| **Frontend** | React.js (`^18.3.1`), Vite (`^5.4.11`), Recharts, Lucide React (`^0.468.0`), Custom CSS Design System |
+| **Backend** | Node.js (`v24+`), Express.js (`^4.21.2`), Mongoose (`^8.9.5`), `node-cron` |
 | **Database** | MongoDB |
 | **Auth & Security** | JSON Web Tokens (`jsonwebtoken`), `bcryptjs`, `helmet`, `cors`, `express-rate-limit`, `dotenv` |
 | **Validation** | `zod` (`^3.24.1`) |
@@ -93,7 +93,9 @@ mern/
     │   └── api.test.js              # Supertest + Jest API & concurrency integration suite
     └── src/
         ├── app.js                   # Express app, Helmet, CORS, rate limiters, /api/v1 router
-        ├── server.js                # HTTP listener + graceful DB shutdown
+        ├── server.js                # HTTP listener, MongoDB auto-retry, daily APMC cron & shutdown
+        ├── services/
+        │   └── mandiSyncService.js  # data.gov.in AGMARKNET APMC sync & deduplicated upsert logic
         ├── middleware/
         │   ├── authMiddleware.js    # JWT Bearer protect & authorizeRoles(...)
         │   ├── errorMiddleware.js   # Centralized Zod, Mongoose 11000, CastError, JWT handlers
@@ -121,9 +123,11 @@ mern/
 | **Auth** | `POST /api/v1/auth/login` | Public | Authenticate via email or mobile with optional `expectedRole` check; returns JWT |
 | **Auth** | `GET /api/v1/auth/me` / `PATCH /api/v1/auth/profile` | Protected | Retrieve current authenticated user or update profile fields |
 | **Products** | `GET /api/v1/products` / `GET /api/v1/products/:id` | Public | List/filter marketplace products or view details + reviews |
-| **Products** | `POST` / `PATCH` / `DELETE /api/v1/products/:id` | Farmer, Admin | Create product listing, toggle active/paused status, update, or remove (ownership checked) |
-| **Orders** | `POST /api/v1/orders` | Protected | Create order with atomic `$gte` stock deduction and simulated payment (`paid`/`pending`/`failed`) |
+| **Products** | `POST` / `PATCH` / `DELETE /api/v1/products/:id` | Farmer, Admin | Create, edit/restock (`addQty`, `minBulkQty`, `wholesaleRate`), toggle active/paused, or remove listing |
+| **Orders** | `POST /api/v1/orders` | Protected | Create order with role-aware pricing (`wholesaleRate` for Wholesalers, `price` for Buyers), `minBulkQty` check, and atomic `$gte` stock deduction |
 | **Orders** | `POST /api/v1/orders/:id/payment` | Buyer, Admin | Simulate payment outcome (`paid` or `failed`); atomically restores stock on `failed` |
+| **Orders** | `POST /api/v1/orders/:id/cancel` | Buyer, Admin | Request order cancellation (`Pending Farmer Verification`); holds stock until Farmer verifies |
+| **Orders** | `PATCH /api/v1/orders/:id/cancel-verify` | Farmer, Admin | Approve cancellation (atomically restores product stock via `$inc`) or reject cancellation request |
 | **Orders** | `GET /api/v1/orders` / `PATCH /api/v1/orders/:id/status` | Role-scoped | View buyer/farmer/admin orders and advance 6-stage delivery tracking |
 | **Group Buying** | `GET /api/v1/group-purchases` / `POST /api/v1/group-purchases` | Public / Protected | Browse pools or create a collective bulk buying pool |
 | **Group Buying** | `POST /api/v1/group-purchases/:id/join` | Protected | Join pool with atomic remaining-capacity check; sets `Funded` at 100% |
@@ -133,7 +137,8 @@ mern/
 | **Wholesale** | `PATCH /api/v1/wholesale/:id/negotiate` / `bulk-status` | Buyer, Farmer, Admin | Submit quotes, counteroffers, accept/reject offers, and update bulk order status |
 | **Services** | `GET /api/v1/services` / `POST /api/v1/services` | Public / Provider | Browse agricultural services or publish a provider listing |
 | **Bookings** | `GET` / `POST /api/v1/bookings` / `PATCH /api/v1/bookings/:id/status` | Protected | Book agricultural services and manage booking lifecycle (`Pending` -> `Completed`) |
-| **Catalog** | `GET` / `POST /api/v1/categories`, `/api/v1/market-prices` | Public / Role-gated | Fetch or publish product categories and benchmark market price records |
+| **Catalog** | `GET` / `POST /api/v1/categories`, `/api/v1/market-prices` | Public / Role-gated | Fetch (with `commodity`, `category`, `location`, `dataType` filters) or publish categories and benchmark prices |
+| **Market Sync** | `POST /api/v1/market-prices/sync` | Admin | Trigger live `data.gov.in` AGMARKNET APMC mandi price sync & upsert with `priceHistory` deduplication |
 | **Admin** | `GET /api/v1/admin/overview`, `/users`, `/reviews` | Admin | Platform analytics summary, user list, and review moderation |
 | **Admin** | `PATCH /api/v1/admin/users/:id/status`, `/farmers/:id/verify`, `/providers/:id/verify`, `/products/:id/moderate` | Admin | Activate/deactivate accounts, verify farmers/providers, moderate listings |
 
@@ -185,6 +190,8 @@ CLIENT_URL=http://localhost:5173
 ADMIN_NAME=HarvestHub Admin
 ADMIN_EMAIL=admin@harvesthub.local
 ADMIN_PASSWORD=ChangeMeAdmin123!
+DATA_GOV_API_KEY=
+MANDI_SYNC_CRON=0 6 * * *
 ```
 
 `frontend/.env.example`:
@@ -239,7 +246,7 @@ npm test
 
 See the complete report in [docs/testing.md](docs/testing.md) for detailed test assertions, debugging fixes, and DB state verification.
 
-### Verified Integration Test Scenarios (`backend/tests/api.test.js` — 11/11 passing)
+### Verified Integration Test Scenarios (`backend/tests/api.test.js` — 14/14 passing)
 1. **Health Check**: `GET /api/v1/health` reports service metadata and active Mongoose connection.
 2. **Auth & Role Boundaries**: Registration succeeds with `bcryptjs`-hashed passwords, returns JWT, blocks duplicate email (`409`), rejects public `Admin` registration (`400`/`403`), rejects wrong password (`401`) and deactivated login (`403`), verifies `GET /api/v1/auth/me`, and enforces `expectedRole` checks (`403`).
 3. **RBAC Enforcement**: Returns `403` when unauthorized roles access Farmer (`POST /products`), Service Provider (`POST /services`), or Admin (`GET /admin/overview`) routes.
@@ -251,10 +258,13 @@ See the complete report in [docs/testing.md](docs/testing.md) for detailed test 
 9. **Wholesale, Services & Admin Workflows**: Verifies Admin farmer/provider verification, wholesale quote -> accept -> bulk order status flow, agricultural service booking -> confirmation -> rating aggregation, and admin analytics.
 10. **Product CRUD, Digital Quality Passport & Moderation**: Verifies Digital Quality Passport fields, owner-only `PATCH`/`DELETE` (`403` for non-owners), pause/Flagged hiding from public listings, and user deactivation.
 11. **6-Stage Delivery Progression & Harvest Cancellation**: Verifies order delivery stage tracking updates and inventory restoration upon reservation cancellation.
+12. **APMC Mandi Price Sync & RBAC**: Enforces `403` for non-Admin callers on `POST /api/v1/market-prices/sync`, falls back cleanly without crashing when `DATA_GOV_API_KEY` is unset, upserts mocked live AGMARKNET records (`Live APMC Feed`) with `priceHistory` deduplication, and verifies `GET /api/v1/market-prices` query filtering.
+13. **Buyer Order Cancellation & Farmer Verification Stock Rollback**: Confirms buyer cancellation requests (`Pending Farmer Verification`) keep stock deducted until the involved Farmer approves (`403` for buyer/unrelated farmer), declining keeps stock deducted, approving atomically restores `availableQty`, and duplicate approvals reject with `400`.
+14. **Wholesaler Pricing & Minimum Bulk Quantity (`minBulkQty`)**: Verifies products auto-derive discounted `wholesaleRate` (`85` vs `100` retail) and `minBulkQty` (`10` vs `1` customer min), rejects Wholesaler orders below `minBulkQty` (`400`), and charges wholesale unit price vs retail unit price accurately.
 
 ### Known Limitations
 - **Simulated Payments Only**: `Demo UPI`, `Demo Card`, and `Cash on Delivery` simulate payment state transitions for assessment purposes and must not be used with real payment credentials.
-- **Market Price Feed**: Seeded market prices are clearly marked `Sample / Illustrative Data`; no live government APMC/eNAM external feed integration is connected.
+- **Optional Live APMC API Key**: Daily `data.gov.in` AGMARKNET APMC mandi syncing requires configuring `DATA_GOV_API_KEY` in `backend/.env`. When unset or if upstream is unavailable, HarvestHub falls back cleanly to stored records and clearly labels benchmark rows as `Sample / Illustrative Data` rather than `Live APMC Feed`.
 - **Client-Only Preferences**: Shopping cart (`hh_cart`), wishlist (`hh_wishlist`), and recurring wholesale schedules remain stored in browser `localStorage` rather than dedicated backend collections.
 - **Image Uploads**: Product and farmer verification forms currently store document filenames and preset/URL image paths without binary object storage (e.g., S3/Cloudinary).
 - **Dashboard Access Control Scope**: Frontend routes allow exploring role dashboards locally via UI navigation while mutating API endpoints remain strictly enforced on the backend via JWT + `authorizeRoles`.
@@ -277,12 +287,12 @@ See the complete report in [docs/testing.md](docs/testing.md) for detailed test 
 
 ## AI Development Experience (Code0)
 
-Code0 ([frigga.code0](https://marketplace.visualstudio.com/items?itemName=frigga.code0)) was used as an AI engineering pair-programmer across the HarvestHub full-stack build to accelerate architecture design, validation, debugging, and verification:
+Code0 ([frigga.code0](https://marketplace.visualstudio.com/items?itemName=frigga.code0)) was used as an AI engineering pair-programmer across the HarvestHub full-stack build to accelerate architecture design, validation, debugging, and verification. Below are **5 specific development activities** documenting how Code0 helped, what was independently verified, and the final outcome:
 
-| Development Task | How Code0 Helped | Independent Verification & Final Outcome |
-| :--- | :--- | :--- |
-| **1. Design System & Multi-Page Frontend Scaffolding** | Generated consistent green/cream/white HarvestHub views across storefront, marketplace filters, Digital Quality Passport, group buying, pre-harvest booking, services, market prices, and 5 role-specific dashboards under `frontend/src/`. | Produced responsive UI components; `vite build` compiled `1605` modules cleanly with zero errors and all 7 UI views verified via headless Chromium at `1440x900`. |
-| **2. Navbar Overflow Diagnosis & Authentication Flow Refinements** | Diagnosed right-edge clipping of `Login` and `Register` inside `.container` (`1280px`), refactored `Navbar.jsx` + `app.css` into a two-row responsive header, added per-role login validation, and scoped Farmer logins to their own listings without cart options. | Verified in `frontend/src/components/Navbar.jsx`, `AuthPages.jsx`, live `1440x900` screenshots (`homepage.png`, `farmer-dashboard.png`), and clean `vite build`. |
-| **3. REST API, Mongoose Models & Zod Validation (`backend/`, `database/`)** | Organized 11 Mongoose schemas + idempotent Atlas seeder into `database/`, built JWT + `bcryptjs` RBAC middleware, centralized error handling, and `/api/v1` endpoints. | Seeded MongoDB Atlas (`8` products, `7` categories, `6` users, `3` services, `4` market prices) cleanly and verified `npm test` (`1/1` suite, `11/11` tests passed in `13.193 s`). |
-| **4. Order Concurrency Audit & Payment Rollback Hardening** | Audited `backend/src/controllers/orderController.js` and fixed race conditions with rollback guards, immediate-failure skip, paid/cancelled state guards, and atomic `stockRestored: false -> true` locking. | Verified via `Promise.all` concurrency tests and direct MongoDB `Order`/`Product` document assertions in `backend/tests/api.test.js` (`11/11` passing). See [docs/testing.md](docs/testing.md). |
-| **5. Frontend-to-Backend API Integration (`api.js` & `App.jsx`)** | Built `frontend/src/services/api.js` with `no-store` caching and Bearer token injection, connected `App.jsx` state and mutations to `/api/v1`, and fixed payload mappings (`FarmerDashboard` order statuses, `Modals` `unit`/`qualityGrade`/`dataType`). | Verified `vite build` (`1605` modules cleanly built), dev rate-limiter tuning in `backend/src/app.js`, and zero uncaught page errors across full UI screenshot capture. |
+| # | Development Activity | How Code0 Helped | Independent Verification | Final Outcome |
+| :--- | :--- | :--- | :--- | :--- |
+| **1** | **Design System, Multi-Page React UI & Recharts Analytics** | Scaffolded the green/cream/white HarvestHub storefront, marketplace filters, Digital Quality Passport, group buying, pre-harvest booking, agricultural services, Recharts `BarChart`/`LineChart` market price dashboards, and 5 role-specific dashboards under `frontend/src/`. | Reviewed component props, CSS layout tokens, and chart data bindings; ran `npm --prefix frontend run build` (`2220` modules transformed, `0` errors) and inspected all 7 UI views in `screenshots/` at `1440x900`. | Consistent, responsive multi-page marketplace UI compiling cleanly in `7.58s`. |
+| **2** | **Role-Scoped UX, Navigation & Auth Refinements** | Diagnosed right-edge navbar clipping and tightened role boundaries: removed the public `Dashboards` dropdown, added a `Home` link in `DashboardLayout`, added `My Orders` (excluding cancelled/pending-cancellation orders from counts) for Buyers, scoped Farmers to their own listings with `Edit / Stock` + `Remove` controls, and gave Wholesalers distinct wholesale-only pricing and `minBulkQty`. | Checked `Navbar.jsx`, `BuyerDashboard.jsx`, `FarmerDashboard.jsx`, `WholesalerDashboard.jsx`, `ProductCard.jsx`, and `ProductDetailsPage.jsx` directly; confirmed role-specific visibility in the live browser and via clean `vite build`. | Each user role (`Farmer`, `Consumer/Buyer`, `Retailer/Wholesaler`, `Service Provider`, `Admin`) sees a clean, focused workflow. |
+| **3** | **MERN Backend Architecture, MongoDB Models & APMC Sync** | Structured 11 Mongoose models and an idempotent seeder in `database/`, built JWT + `bcryptjs` RBAC middleware, Zod request validators, centralized error handling (`errorMiddleware.js`), MongoDB auto-retry + `503` guard, and `mandiSyncService.js` (`data.gov.in` AGMARKNET API + `node-cron`). | Verified live MongoDB Atlas connectivity (`/api/v1/health` returning `dbState: "connected"`), seeded initial catalog records, and confirmed `POST /api/v1/market-prices/sync` RBAC and offline fallback/upsert tests in `api.test.js`. | Maintainable, production-structured REST API under `/api/v1` with zero unhandled crashes on missing API keys or DB disconnects. |
+| **4** | **Order Concurrency, Cancellation Verification & Rollback Hardening** | Audited `orderController.js` and `productValidator.js` to fix race conditions (atomic `$gte` stock deduction, `stockRestored: false -> true` locking, Zod `.partial()` default-overwrite bug on `PATCH /products/:id`), and implemented buyer cancel requests (`POST /orders/:id/cancel`) with farmer verification (`PATCH /orders/:id/cancel-verify`) before restoring stock. | Ran Jest + Supertest + `mongodb-memory-server` integration suite (`npm --prefix backend test`) covering `Promise.all` concurrent orders, double-failure/double-approval locks, `addQty` atomic restock, and MongoDB document state assertions. | **`1/1` test suite, `14/14` integration tests passing** (`18.016 s`). See [docs/testing.md](docs/testing.md). |
+| **5** | **Frontend-to-Backend Integration & Live Inventory Sync (`api.js` & `App.jsx`)** | Built `frontend/src/services/api.js` with `no-store` caching and Bearer token injection, connected `App.jsx` state and mutations to `/api/v1`, added API/DB connection error banners with retry, and wired automatic stock/order sync on checkout, cancellation approval, navigation, focus, and polling. | Verified `npm --prefix frontend run build` (`2220` modules built, `7.58s`), confirmed live `/api/v1/products` returning `9` stored Atlas documents, and tested end-to-end order placement, cancellation notification, and stock restoration against the running servers. | Reliable full-stack data synchronization between React state, Express APIs, and MongoDB Atlas. |

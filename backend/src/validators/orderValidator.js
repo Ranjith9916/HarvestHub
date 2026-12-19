@@ -27,8 +27,19 @@ const updateOrderStatusSchema = z.object({
   note: z.string().trim().max(300).optional(),
 });
 
+const requestCancelOrderSchema = z.object({
+  reason: z.string().trim().max(300).optional().default(''),
+});
+
+const verifyCancelOrderSchema = z.object({
+  decision: z.enum(['approve', 'reject']),
+  note: z.string().trim().max(300).optional().default(''),
+});
+
 module.exports = {
   createOrderSchema,
   simulatePaymentSchema,
   updateOrderStatusSchema,
+  requestCancelOrderSchema,
+  verifyCancelOrderSchema,
 };

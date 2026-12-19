@@ -23,8 +23,8 @@ npm --prefix frontend run build
 ```
 
 **Latest Verified Run Results**:
-- `Set-Location backend; npm test`: **`Test Suites: 1 passed, 1 total`**, **`Tests: 11 passed, 11 total`** (`12.755 s`).
-- `Set-Location frontend; npm run build`: exited `0`, **`1605` modules transformed** cleanly (`7.10s`).
+- `npm --prefix backend test`: **`Test Suites: 1 passed, 1 total`**, **`Tests: 14 passed, 14 total`** (`18.016 s`).
+- `npm --prefix frontend run build`: exited `0`, **`2220` modules transformed** cleanly (`7.58s`).
 
 ---
 
@@ -43,6 +43,9 @@ npm --prefix frontend run build
 | **9** | **Concurrent Order Oversell & Double-Failure Race Guard** | 5 concurrent `Promise.all` orders (`5 kg` each against `12 kg` stock) allow only 2 (`10 kg`); 2 concurrent `failed` callbacks on same COD order restore stock only once (`+5 kg`) | `2 x 201`, `3 x 400`, final `availableQty: 2`; double-failure restores to `7` (`stockRestored: true` lock) |
 | **10** | **Product CRUD, Digital Quality Passport, Ownership 403 & Moderation** | Unauthorized role blocked on `/services` & `/admin/overview` (`403`); wrong password returns `401`; non-owner Farmer blocked (`403`) on `PATCH`/`DELETE`; paused & Admin `Flagged` products hidden from `GET /products`; delete removes DB doc; deactivated user login returns `403` | `403`, `401`, `200`; Digital Quality Passport fields (`qualityGrade`, `harvestDate`, `qualityInfo`, `images`) and DB deletion verified |
 | **11** | **Delivery Tracking Progression & Harvest Cancellation Rollback** | Advances order through `Farmer Processing` -> `Ready for Dispatch` -> `Out for Delivery` -> `Delivered` with tracking history; cancelling harvest reservation restores `availableQty` (`35 -> 50`) | `200`; `trackingHistory` length >= `6` and `Harvest.availableQty` restored |
+| **12** | **APMC Mandi Price Sync, RBAC & Deduplicated Upsert** | Rejects non-Admin on `POST /api/v1/market-prices/sync` (`403`); falls back gracefully when `DATA_GOV_API_KEY` is unset (`200`, `mode: "fallback"`); upserts mocked AGMARKNET rows (`Live APMC Feed`) without duplicating on same-day re-sync; filters `GET /api/v1/market-prices` | `403`, `200`; `inserted: 2` -> re-sync `updated: 2, inserted: 0`, `priceHistory` length `1`, `syncedAt` & `dataType` verified |
+| **13** | **Buyer Order Cancellation & Farmer Verification Rollback** | Buyer requests cancel (`POST /orders/:id/cancel`) keeping stock deducted (`40`); non-involved farmer/buyer get `403` on `/cancel-verify`; rejecting keeps stock (`40`); approving atomically restores stock (`30 -> 40`); repeat approval returns `400` | `200`, `403`, `400`; `cancellationStatus`, `stockRestored`, and MongoDB `Product.availableQty` verified at each step |
+| **14** | **Wholesaler Pricing & Minimum Bulk Quantity (`minBulkQty`)** | Auto-derives `wholesaleRate` (`85` vs `100` retail) and `minBulkQty` (`10` vs `1` customer min); rejects Wholesaler ordering `qty: 5` (`400`); charges `85` for Wholesaler vs `100` for Customer | `201`, `400`, `201`; `subtotal` `1000` (Customer) vs `850` (Wholesaler) verified |
 
 ---
 
@@ -69,7 +72,6 @@ npm --prefix frontend run build
 ## 4. Known Limitations
 
 - **Simulated Payments Only**: `Demo UPI`, `Demo Card`, and `Cash on Delivery` are simulated states (`paid`, `pending`, `failed`); no live payment gateway SDK or webhook verification is connected, and real banking/UPI/card credentials must not be entered.
-- **Market Price Data**: Seeded market prices are explicitly labeled `Sample / Illustrative Data`; no live government APMC/eNAM API feed is connected.
+- **Optional Live APMC API Key**: Daily and Admin-triggered live APMC mandi sync (`data.gov.in` AGMARKNET) requires setting `DATA_GOV_API_KEY` in `backend/.env`. When unset or if upstream is unreachable, HarvestHub falls back cleanly to database/benchmark records without mislabeling `Sample / Illustrative Data` as `Live APMC Feed`.
 - **Client-Side Cart, Wishlist & Recurring Schedules**: `hh_cart`, `hh_wishlist`, `hh_joined_groups`, and `hh_recurring` persist in browser `localStorage` rather than dedicated user collections on MongoDB.
 - **Media & Document Storage**: Product photos and farmer verification documents store filenames, preset paths (`/images/...`), or inline base64 strings directly rather than an external object store (e.g., S3 or Cloudinary).
-- **Automated Screenshot Capture**: `screenshots/` has been created at the repository root, but automated screenshot capture was skipped because Playwright is not installed in the workspace.

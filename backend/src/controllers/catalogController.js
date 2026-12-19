@@ -1,5 +1,6 @@
 const Category = require('../../../database/models/Category');
 const MarketPrice = require('../../../database/models/MarketPrice');
+const { syncMandiPrices } = require('../services/mandiSyncService');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 
@@ -50,7 +51,7 @@ const deleteCategory = asyncHandler(async (req, res) => {
 });
 
 const listMarketPrices = asyncHandler(async (req, res) => {
-  const { category, location, commodity, market } = req.query;
+  const { category, location, commodity, market, dataType } = req.query;
   const filter = {};
   if (category && category !== 'All') filter.category = category;
   if (location && location !== 'All') {
@@ -62,18 +63,48 @@ const listMarketPrices = asyncHandler(async (req, res) => {
   if (commodity && String(commodity).trim()) {
     filter.commodity = { $regex: String(commodity).trim(), $options: 'i' };
   }
+  if (dataType && dataType !== 'All') {
+    filter.dataType = dataType;
+  }
 
   const marketPrices = await MarketPrice.find(filter).sort({ lastUpdated: -1, createdAt: -1 });
   res.json({ ok: true, count: marketPrices.length, marketPrices });
 });
 
 const createMarketPrice = asyncHandler(async (req, res) => {
+  const date = req.body.lastUpdated;
   const entry = await MarketPrice.create({
     ...req.body,
+    priceHistory: [
+      {
+        date,
+        mandiAvg: Number(req.body.mandiAvg || 0),
+        farmPrice: Number(req.body.farmPrice || 0),
+      },
+    ],
     createdBy: req.user._id,
   });
 
   res.status(201).json({ ok: true, marketPrice: entry });
+});
+
+const syncMarketPrices = asyncHandler(async (req, res) => {
+  const limit = Number(req.body?.limit) > 0 ? Math.min(Number(req.body.limit), 100) : 25;
+  const result = await syncMandiPrices({ limit });
+  const marketPrices = await MarketPrice.find().sort({ lastUpdated: -1, createdAt: -1 });
+
+  res.json({
+    ok: true,
+    synced: result.synced,
+    inserted: result.inserted,
+    updated: result.updated,
+    skipped: result.skipped,
+    mode: result.mode,
+    reason: result.reason,
+    syncedAt: result.syncedAt,
+    count: marketPrices.length,
+    marketPrices,
+  });
 });
 
 module.exports = {
@@ -82,4 +113,5 @@ module.exports = {
   deleteCategory,
   listMarketPrices,
   createMarketPrice,
+  syncMarketPrices,
 };

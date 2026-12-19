@@ -28,6 +28,7 @@ import {
   CATEGORIES,
   SERVICE_CATEGORIES,
   WHY_HARVESTHUB,
+  isNearbyLocation,
 } from '../data/marketplaceData';
 import ProductCard from './ProductCard';
 
@@ -66,7 +67,17 @@ export default function HomePage({
   onOpenGroupDetails,
   onOpenHarvestBooking,
   onJoinAsFarmer,
+  canListProduct = false,
+  isWholesaler = false,
+  isFarmerUser = false,
+  isCustomerUser = false,
+  customerLocation = '',
+  onEditProduct = null,
+  onRemoveProduct = null,
 }) {
+  const nearbyServiceProviders = isCustomerUser
+    ? serviceProviders.filter((sp) => isNearbyLocation(sp.location, customerLocation))
+    : serviceProviders;
   return (
     <main>
       {/* 2. Hero Section */}
@@ -180,14 +191,16 @@ export default function HomePage({
               </p>
             </div>
             <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => onOpenModal({ type: 'add-product' })}
-              >
-                <Plus size={16} />
-                List a Product
-              </button>
+              {canListProduct && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => onOpenModal({ type: 'add-product' })}
+                >
+                  <Plus size={16} />
+                  List a Product
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -205,16 +218,20 @@ export default function HomePage({
               </div>
               <h3 className="empty-state__title">No products listed yet</h3>
               <p className="empty-state__desc">
-                Publish your first farm produce listing with farmer details, location, unit price, quality grade, and available quantity.
+                {canListProduct
+                  ? 'Publish your first farm produce listing with farmer details, location, unit price, quality grade, and available quantity.'
+                  : 'Fresh produce listings from verified farmers will appear here once published.'}
               </p>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => onOpenModal({ type: 'add-product' })}
-              >
-                <Plus size={16} />
-                Add First Product
-              </button>
+              {canListProduct && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => onOpenModal({ type: 'add-product' })}
+                >
+                  <Plus size={16} />
+                  Add First Product
+                </button>
+              )}
             </div>
           ) : (
             <div className="products-grid">
@@ -222,10 +239,13 @@ export default function HomePage({
                 <ProductCard
                   key={product.id}
                   product={product}
+                  isWholesaler={isWholesaler}
                   isWishlisted={wishlist.some((w) => w.id === product.id)}
                   onToggleWishlist={onToggleWishlist}
                   onViewDetails={onViewProduct}
                   onAddToCart={onAddToCart}
+                  onEditProduct={onEditProduct}
+                  onRemoveProduct={onRemoveProduct}
                 />
               ))}
             </div>
@@ -318,7 +338,8 @@ export default function HomePage({
         </div>
       </section>
 
-      {/* 6. Wholesale Marketplace Section */}
+      {/* 6. Wholesale Marketplace Section (hidden for Farmer & Buyer accounts) */}
+      {!isFarmerUser && !isCustomerUser && (
       <section className="section section--forest">
         <div className="container wholesale-layout">
           <div>
@@ -439,8 +460,10 @@ export default function HomePage({
           </div>
         </div>
       </section>
+      )}
 
-      {/* 7. Group Buying Section */}
+      {/* 7. Group Buying Section (hidden for Farmer accounts) */}
+      {!isFarmerUser && (
       <section className="section section--cream">
         <div className="container">
           <div className="section-header">
@@ -554,8 +577,10 @@ export default function HomePage({
           )}
         </div>
       </section>
+      )}
 
-      {/* 8. Upcoming Harvest Section */}
+      {/* 8. Upcoming Harvest Section (hidden for Farmer & Buyer accounts) */}
+      {!isFarmerUser && !isCustomerUser && (
       <section className="section section--white">
         <div className="container">
           <div className="section-header">
@@ -651,84 +676,119 @@ export default function HomePage({
           )}
         </div>
       </section>
+      )}
 
-      {/* 9. Agricultural Services */}
+      {/* 9. Agricultural Services (hidden for Wholesaler & Buyer accounts) */}
+      {!isWholesaler && !isCustomerUser && (
       <section className="section section--warm">
         <div className="container">
           <div className="section-header">
             <div>
-              <span className="section-eyebrow">Farm Operations &amp; Logistics</span>
-              <h2 className="section-title">Agricultural Services</h2>
+              <span className="section-eyebrow">
+                {isCustomerUser
+                  ? `Nearby Services (${customerLocation || 'Your Area'})`
+                  : 'Farm Operations & Logistics'}
+              </span>
+              <h2 className="section-title">
+                {isCustomerUser ? 'Nearby Agricultural Services' : 'Agricultural Services'}
+              </h2>
               <p className="section-subtitle">
-                Request or register tractor rentals, equipment rentals, soil testing, irrigation repair, crop spraying, and transport services.
+                {isCustomerUser
+                  ? `Showing agricultural services available near ${customerLocation || 'your location'}.`
+                  : 'Request or register tractor rentals, equipment rentals, soil testing, irrigation repair, crop spraying, and transport services.'}
               </p>
             </div>
             <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => onOpenModal({ type: 'add-service-provider' })}
-              >
-                <Plus size={16} />
-                Offer a Service
-              </button>
+              {!isCustomerUser && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => onOpenModal({ type: 'add-service-provider' })}
+                >
+                  <Plus size={16} />
+                  Offer a Service
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-forest"
                 onClick={() => onNavigate('services')}
               >
-                All Services
+                {isCustomerUser ? 'View Nearby Services' : 'All Services'}
                 <ArrowRight size={16} />
               </button>
             </div>
           </div>
 
-          <div className="services-grid">
-            {SERVICE_CATEGORIES.map((srv) => {
-              const Icon = SERVICE_ICONS[srv.id] || Tractor;
-              const providersCount = serviceProviders.filter(
-                (sp) => sp.serviceCategory.toLowerCase() === srv.name.toLowerCase()
-              ).length;
-              return (
-                <article key={srv.id} className="card service-card">
-                  <div className="service-card__top">
-                    <div className="service-card__icon">
-                      <Icon size={23} />
+          {isCustomerUser && nearbyServiceProviders.length === 0 ? (
+            <div className="empty-state">
+              <div className="empty-state__icon">
+                <MapPin size={24} />
+              </div>
+              <h3 className="empty-state__title">
+                No agricultural services near &quot;{customerLocation || 'your location'}&quot; yet
+              </h3>
+              <p className="empty-state__desc">
+                Only services in your nearby location are displayed. Open Nearby Services to check another nearby city or district.
+              </p>
+              <button type="button" className="btn btn-primary" onClick={() => onNavigate('services')}>
+                Check Nearby Location
+              </button>
+            </div>
+          ) : (
+            <div className="services-grid">
+              {SERVICE_CATEGORIES.filter((srv) => {
+                if (!isCustomerUser) return true;
+                return nearbyServiceProviders.some(
+                  (sp) => sp.serviceCategory.toLowerCase() === srv.name.toLowerCase()
+                );
+              }).map((srv) => {
+                const Icon = SERVICE_ICONS[srv.id] || Tractor;
+                const providersCount = nearbyServiceProviders.filter(
+                  (sp) => sp.serviceCategory.toLowerCase() === srv.name.toLowerCase()
+                ).length;
+                return (
+                  <article key={srv.id} className="card service-card">
+                    <div className="service-card__top">
+                      <div className="service-card__icon">
+                        <Icon size={23} />
+                      </div>
+                      <span className="badge badge-cream tabular-nums">
+                        {providersCount} {isCustomerUser ? 'nearby' : providersCount === 1 ? 'provider' : 'providers'}
+                      </span>
                     </div>
-                    <span className="badge badge-cream tabular-nums">
-                      {providersCount} {providersCount === 1 ? 'provider' : 'providers'}
-                    </span>
-                  </div>
-                  <div>
-                    <h3 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 700, color: 'var(--forest-900)' }}>
-                      {srv.name}
-                    </h3>
-                    <p style={{ margin: '0.4rem 0 0', fontSize: '0.86rem', color: 'var(--ink-600)', lineHeight: 1.55 }}>
-                      {srv.summary}
-                    </p>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 'auto', paddingTop: '0.75rem', borderTop: '1px solid var(--border-soft)' }}>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => onOpenModal({ type: 'service', item: srv })}
-                    >
-                      Request Service
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => onNavigate('services')}
-                    >
-                      View Details
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+                    <div>
+                      <h3 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 700, color: 'var(--forest-900)' }}>
+                        {srv.name}
+                      </h3>
+                      <p style={{ margin: '0.4rem 0 0', fontSize: '0.86rem', color: 'var(--ink-600)', lineHeight: 1.55 }}>
+                        {srv.summary}
+                      </p>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 'auto', paddingTop: '0.75rem', borderTop: '1px solid var(--border-soft)' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => onOpenModal({ type: 'service', item: srv })}
+                      >
+                        Request Service
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => onNavigate('services')}
+                      >
+                        View Details
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
         </div>
       </section>
+      )}
 
       {/* 10. Why HarvestHub */}
       <section className="section section--white">

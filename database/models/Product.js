@@ -57,6 +57,11 @@ const productSchema = new mongoose.Schema(
       default: 1,
       min: [1, 'Minimum order quantity must be at least 1'],
     },
+    minBulkQty: {
+      type: Number,
+      default: null,
+      min: [1, 'Minimum wholesale quantity must be at least 1'],
+    },
     qualityGrade: {
       type: String,
       enum: QUALITY_GRADES,

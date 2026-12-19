@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Search,
   MapPin,
@@ -12,7 +12,7 @@ import {
   LayoutDashboard,
   X,
 } from 'lucide-react';
-import { SERVICE_CATEGORIES } from '../data/marketplaceData';
+import { SERVICE_CATEGORIES, isNearbyLocation } from '../data/marketplaceData';
 
 function computeServiceRating(serviceId, serviceReviews) {
   const matching = serviceReviews.filter((r) => r.serviceId === serviceId);
@@ -30,12 +30,20 @@ export default function ServicesMarketplacePage({
   onBookService,
   onOpenAddServiceModal,
   onOpenProviderDashboard,
+  isCustomerUser = false,
+  customerLocation = '',
+  canManageServices = true,
 }) {
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [availabilityFilter, setAvailabilityFilter] = useState('All');
+  const [nearbyLocation, setNearbyLocation] = useState(customerLocation || '');
   const [selectedServiceId, setSelectedServiceId] = useState(null);
   const [bookingModalOpen, setBookingModalOpen] = useState(false);
+
+  useEffect(() => {
+    setNearbyLocation(customerLocation || '');
+  }, [customerLocation]);
 
   // Booking form state
   const [bookingForm, setBookingForm] = useState({
@@ -57,9 +65,14 @@ export default function ServicesMarketplacePage({
   });
   const [selectedImgIdx, setSelectedImgIdx] = useState(0);
 
+  const nearbyServices = useMemo(() => {
+    if (!isCustomerUser) return services;
+    return services.filter((srv) => isNearbyLocation(srv.location, nearbyLocation));
+  }, [services, isCustomerUser, nearbyLocation]);
+
   const filteredServices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return services.filter((srv) => {
+    return nearbyServices.filter((srv) => {
       if (
         selectedCategory !== 'All' &&
         srv.serviceCategory.toLowerCase() !== selectedCategory.toLowerCase()
@@ -83,9 +96,9 @@ export default function ServicesMarketplacePage({
       }
       return true;
     });
-  }, [services, selectedCategory, availabilityFilter, searchQuery]);
+  }, [nearbyServices, selectedCategory, availabilityFilter, searchQuery]);
 
-  const selectedService = services.find((s) => s.id === selectedServiceId) || null;
+  const selectedService = nearbyServices.find((s) => s.id === selectedServiceId) || null;
 
   const openBookingModal = (service = null) => {
     setBookingConfirmation(null);
@@ -377,26 +390,72 @@ export default function ServicesMarketplacePage({
           style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}
         >
           <div>
-            <h1 className="page-banner__title">Agricultural Services Marketplace</h1>
+            <h1 className="page-banner__title">
+              {isCustomerUser ? 'Nearby Agricultural Services' : 'Agricultural Services Marketplace'}
+            </h1>
             <p className="page-banner__sub">
-              Connecting farmers with vetted machinery operators, soil testing labs, irrigation technicians, crop sprayers, and transport providers.
+              {isCustomerUser
+                ? `Showing agricultural services available near ${nearbyLocation || 'your location'}.`
+                : 'Connecting farmers with vetted machinery operators, soil testing labs, irrigation technicians, crop sprayers, and transport providers.'}
             </p>
           </div>
-          <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-primary" onClick={onOpenAddServiceModal}>
-              <Plus size={16} />
-              Add Service
-            </button>
-            <button type="button" className="btn btn-outline-light" onClick={onOpenProviderDashboard}>
-              <LayoutDashboard size={16} />
-              Service Provider Dashboard
-            </button>
-          </div>
+          {canManageServices && (
+            <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-primary" onClick={onOpenAddServiceModal}>
+                <Plus size={16} />
+                Add Service
+              </button>
+              <button type="button" className="btn btn-outline-light" onClick={onOpenProviderDashboard}>
+                <LayoutDashboard size={16} />
+                Service Provider Dashboard
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
       <section className="section section--cream">
         <div className="container">
+          {isCustomerUser && (
+            <div
+              className="alert-banner alert-banner--success"
+              style={{
+                marginBottom: '1.1rem',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '0.85rem',
+                flexWrap: 'wrap',
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem' }}>
+                <MapPin size={17} />
+                <span>
+                  Showing <strong>nearby services only</strong> for{' '}
+                  <strong>{nearbyLocation || 'your registered location'}</strong> (
+                  {nearbyServices.length} found)
+                </span>
+              </span>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                <label
+                  htmlFor="cust-nearby-loc"
+                  style={{ fontSize: '0.8rem', fontWeight: 700, whiteSpace: 'nowrap' }}
+                >
+                  Your Location:
+                </label>
+                <input
+                  id="cust-nearby-loc"
+                  type="text"
+                  className="form-input"
+                  style={{ width: 200, padding: '0.35rem 0.65rem', fontSize: '0.84rem', background: '#fff' }}
+                  placeholder="Enter city / district..."
+                  value={nearbyLocation}
+                  onChange={(e) => setNearbyLocation(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
           {/* Category Filter Strip */}
           <div className="filter-bar">
             <div className="filter-pills">
@@ -457,18 +516,26 @@ export default function ServicesMarketplacePage({
                 <Wrench size={24} />
               </div>
               <h3 className="empty-state__title">
-                {services.length === 0 ? 'No agricultural services listed yet' : 'No services matched your filter'}
+                {isCustomerUser
+                  ? `No agricultural services found near "${nearbyLocation || 'your location'}"`
+                  : services.length === 0
+                    ? 'No agricultural services listed yet'
+                    : 'No services matched your filter'}
               </h3>
               <p className="empty-state__desc">
-                {services.length === 0
-                  ? 'Providers can publish Tractor Rental, Equipment Rental, Soil Testing, Irrigation Repair, Crop Spraying, Transportation, or Equipment Maintenance listings—or farmers can submit a direct service booking request.'
-                  : 'Try selecting All Categories or clearing your search query.'}
+                {isCustomerUser
+                  ? 'Only services operating in your nearby city or district are displayed here. Update your nearby location above if needed.'
+                  : services.length === 0
+                    ? 'Providers can publish Tractor Rental, Equipment Rental, Soil Testing, Irrigation Repair, Crop Spraying, Transportation, or Equipment Maintenance listings—or farmers can submit a direct service booking request.'
+                    : 'Try selecting All Categories or clearing your search query.'}
               </p>
               <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
-                <button type="button" className="btn btn-primary" onClick={onOpenAddServiceModal}>
-                  <Plus size={16} />
-                  Publish a Service
-                </button>
+                {canManageServices && (
+                  <button type="button" className="btn btn-primary" onClick={onOpenAddServiceModal}>
+                    <Plus size={16} />
+                    Publish a Service
+                  </button>
+                )}
                 <button type="button" className="btn btn-secondary" onClick={() => openBookingModal(null)}>
                   Request Custom Service Booking
                 </button>

@@ -19,6 +19,24 @@ async function restoreOrderStock(items) {
   );
 }
 
+function resolveItemUnitPrice(product, isWholesaler) {
+  const retail = Number(product.price || 0);
+  if (!isWholesaler) return retail;
+  const wholesale = Number(product.wholesaleRate);
+  if (Number.isFinite(wholesale) && wholesale > 0) return wholesale;
+  return retail > 0 ? Math.max(1, Math.round(retail * 0.85 * 100) / 100) : 0;
+}
+
+function resolveItemMinQty(product, isWholesaler) {
+  const retailMin = Math.max(1, Number(product.minOrderQty || 1));
+  if (!isWholesaler) return retailMin;
+  const bulkMin =
+    Number(product.minBulkQty) > 0
+      ? Number(product.minBulkQty)
+      : Math.max(10, retailMin * 5);
+  return Math.min(Math.max(1, Number(product.availableQty || 1)), bulkMin);
+}
+
 const createOrder = asyncHandler(async (req, res) => {
   const {
     buyerName,
@@ -29,6 +47,7 @@ const createOrder = asyncHandler(async (req, res) => {
     simulateOutcome,
     items,
   } = req.body;
+  const isWholesaler = req.user.role === 'Retailer/Wholesaler';
 
   // Merge duplicate productIds in the request before deducting stock
   const mergedMap = new Map();
@@ -54,9 +73,10 @@ const createOrder = asyncHandler(async (req, res) => {
       if (existing.status !== 'active' || existing.moderationStatus === 'Flagged') {
         throw new AppError(`Product "${existing.name}" is currently unavailable.`, 400);
       }
-      if (reqItem.qty < (existing.minOrderQty || 1)) {
+      const requiredMinQty = resolveItemMinQty(existing, isWholesaler);
+      if (reqItem.qty < requiredMinQty) {
         throw new AppError(
-          `Minimum order quantity for "${existing.name}" is ${existing.minOrderQty} ${existing.unit}.`,
+          `Minimum ${isWholesaler ? 'wholesale ' : ''}order quantity for "${existing.name}" is ${requiredMinQty} ${existing.unit}.`,
           400
         );
       }
@@ -76,7 +96,7 @@ const createOrder = asyncHandler(async (req, res) => {
           image: existing.image,
           qty: reqItem.qty,
           unit: existing.unit,
-          price: existing.price,
+          price: resolveItemUnitPrice(existing, isWholesaler),
         });
         continue;
       }
@@ -113,7 +133,7 @@ const createOrder = asyncHandler(async (req, res) => {
         image: updatedProduct.image,
         qty: reqItem.qty,
         unit: updatedProduct.unit,
-        price: updatedProduct.price,
+        price: resolveItemUnitPrice(updatedProduct, isWholesaler),
       });
     }
 
@@ -318,6 +338,8 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
       {
         $set: {
           deliveryStatus: 'Cancelled',
+          cancellationStatus: 'Approved',
+          cancellationVerifiedAt: new Date(),
           ...(paymentStatus ? { paymentStatus } : {}),
           stockRestored: true,
         },
@@ -350,10 +372,118 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
   res.json({ ok: true, order });
 });
 
+const requestOrderCancellation = asyncHandler(async (req, res) => {
+  const order = await Order.findById(req.params.id);
+  if (!order) {
+    throw new AppError('Order not found.', 404);
+  }
+
+  const isBuyer = order.buyerId.toString() === req.user._id.toString();
+  if (!isBuyer && req.user.role !== 'Admin') {
+    throw new AppError('Only the order buyer or an Admin can request order cancellation.', 403);
+  }
+
+  if (order.deliveryStatus === 'Cancelled' || order.stockRestored) {
+    throw new AppError('Order is already cancelled.', 400);
+  }
+
+  if (order.deliveryStatus === 'Delivered') {
+    throw new AppError('Delivered orders cannot be cancelled.', 400);
+  }
+
+  if (order.cancellationStatus === 'Pending Farmer Verification') {
+    throw new AppError('Cancellation request is already awaiting farmer verification.', 400);
+  }
+
+  const reason = (req.body.reason || '').trim() || 'Buyer requested order cancellation';
+  order.cancellationStatus = 'Pending Farmer Verification';
+  order.cancellationReason = reason;
+  order.cancellationRequestedAt = new Date();
+  order.trackingHistory.push({
+    stage: order.deliveryStatus,
+    note: `Cancellation requested (${reason}). Quantity will be restored after Farmer verification.`,
+  });
+
+  await order.save();
+  res.json({ ok: true, order });
+});
+
+const verifyOrderCancellation = asyncHandler(async (req, res) => {
+  const order = await Order.findById(req.params.id);
+  if (!order) {
+    throw new AppError('Order not found.', 404);
+  }
+
+  const isFarmerInvolved = order.items.some(
+    (item) => item.farmerId.toString() === req.user._id.toString()
+  );
+  if (!isFarmerInvolved && req.user.role !== 'Admin') {
+    throw new AppError('Only an involved Farmer or Admin can verify order cancellation.', 403);
+  }
+
+  if (order.deliveryStatus === 'Delivered') {
+    throw new AppError('Delivered orders cannot be cancelled.', 400);
+  }
+
+  if (order.deliveryStatus === 'Cancelled') {
+    throw new AppError('Order has already been cancelled.', 400);
+  }
+
+  if (order.cancellationStatus !== 'Pending Farmer Verification') {
+    throw new AppError('No pending buyer cancellation request found for this order.', 400);
+  }
+
+  const { decision, note } = req.body;
+
+  if (decision === 'approve') {
+    const lockedOrder = await Order.findOneAndUpdate(
+      { _id: order._id, stockRestored: false },
+      {
+        $set: {
+          deliveryStatus: 'Cancelled',
+          cancellationStatus: 'Approved',
+          cancellationVerifiedAt: new Date(),
+          ...(order.paymentStatus === 'pending' ? { paymentStatus: 'failed' } : {}),
+          stockRestored: true,
+        },
+        $push: {
+          trackingHistory: {
+            stage: 'Cancelled',
+            note:
+              note ||
+              'Farmer verified cancellation; ordered product quantity restored to inventory.',
+          },
+        },
+      },
+      { new: true }
+    );
+
+    if (lockedOrder) {
+      await restoreOrderStock(lockedOrder.items);
+      return res.json({ ok: true, order: lockedOrder });
+    }
+
+    const existing = await Order.findById(order._id);
+    return res.json({ ok: true, order: existing });
+  }
+
+  order.cancellationStatus = 'Rejected';
+  order.cancellationVerifiedAt = new Date();
+  order.trackingHistory.push({
+    stage: order.deliveryStatus,
+    note: note || 'Farmer declined cancellation request; order continues.',
+  });
+
+  await order.save();
+  res.json({ ok: true, order });
+});
+
 module.exports = {
   createOrder,
   simulateOrderPayment,
   listOrders,
   getOrderById,
   updateOrderStatus,
+  requestOrderCancellation,
+  verifyOrderCancellation,
 };

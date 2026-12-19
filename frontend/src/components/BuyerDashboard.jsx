@@ -5,7 +5,6 @@ import {
   ShoppingCart,
   Package,
   Users,
-  CalendarClock,
   Heart,
   Star,
   UserCircle,
@@ -20,9 +19,11 @@ import {
   ShieldCheck,
   CheckCircle2,
   Truck,
+  XCircle,
 } from 'lucide-react';
 import ProductCard from './ProductCard';
 import DashboardLayout from './DashboardLayout';
+import ConfirmDialog from './ConfirmDialog';
 
 const SIDEBAR_ITEMS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -30,7 +31,6 @@ const SIDEBAR_ITEMS = [
   { id: 'cart', label: 'My Cart', icon: ShoppingCart },
   { id: 'orders', label: 'My Orders', icon: Package },
   { id: 'group-purchases', label: 'Group Purchases', icon: Users },
-  { id: 'pre-harvest', label: 'Pre-Harvest Bookings', icon: CalendarClock },
   { id: 'wishlist', label: 'Wishlist', icon: Heart },
   { id: 'reviews', label: 'Reviews', icon: Star },
   { id: 'profile', label: 'Profile', icon: UserCircle },
@@ -73,7 +73,7 @@ function getStageIndex(order) {
   if (status === 'Delivered') return 5;
   if (status === 'Out for Delivery') return 4;
   if (status === 'Ready for Dispatch') return 3;
-  if (status === 'Accepted') return 2;
+  if (status === 'Accepted' || status === 'Farmer Processing') return 2;
   if (order.paymentStatus === 'Paid' || order.paymentStatus === 'Demo Paid') return 1;
   return 0;
 }
@@ -88,6 +88,7 @@ export default function BuyerDashboard({
   onAddToCart,
   onPlaceOrder,
   orders,
+  onCancelOrder,
   groupBuys,
   joinedGroups,
   onOpenModal,
@@ -107,6 +108,7 @@ export default function BuyerDashboard({
   const [activeTab, setActiveTab] = useState(initialTab);
   const [trackingOrderId, setTrackingOrderId] = useState(null);
   const [confirmedPayment, setConfirmedPayment] = useState(null);
+  const [cancelDialog, setCancelDialog] = useState(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -144,10 +146,15 @@ export default function BuyerDashboard({
   const [settingsForm, setSettingsForm] = useState(settings);
 
   const metrics = useMemo(() => {
-    const totalOrders = orders.length;
-    const completedOrders = orders.filter((o) => o.deliveryStatus === 'Delivered').length;
-    const activeOrders = orders.filter(
-      (o) => o.deliveryStatus !== 'Delivered' && o.deliveryStatus !== 'Rejected'
+    const purchasedOrders = orders.filter(
+      (o) =>
+        !['Cancelled', 'Rejected'].includes(o.deliveryStatus) &&
+        !['Pending Farmer Verification', 'Approved'].includes(o.cancellationStatus)
+    );
+    const totalOrders = purchasedOrders.length;
+    const completedOrders = purchasedOrders.filter((o) => o.deliveryStatus === 'Delivered').length;
+    const activeOrders = purchasedOrders.filter(
+      (o) => o.deliveryStatus !== 'Delivered'
     ).length;
     const groupPurchasesCount = joinedGroups.length;
     return {
@@ -220,7 +227,7 @@ export default function BuyerDashboard({
       item.id === 'cart'
         ? cartCount
         : item.id === 'orders'
-          ? orders.length
+          ? metrics.totalOrders
           : item.id === 'wishlist'
             ? wishlist.length
             : 0,
@@ -347,7 +354,19 @@ export default function BuyerDashboard({
                                 ₹{Number(ord.totalAmount).toLocaleString('en-IN')}
                               </td>
                               <td>
-                                <span className="badge badge-green">{ord.deliveryStatus}</span>
+                                <span
+                                  className={`badge ${
+                                    ord.cancellationStatus === 'Pending Farmer Verification'
+                                      ? 'badge-gold'
+                                      : ord.deliveryStatus === 'Cancelled'
+                                        ? 'badge-cream'
+                                        : 'badge-green'
+                                  }`}
+                                >
+                                  {ord.cancellationStatus === 'Pending Farmer Verification'
+                                    ? 'Cancel Pending Verification'
+                                    : ord.deliveryStatus}
+                                </span>
                               </td>
                               <td>
                                 <button
@@ -799,7 +818,7 @@ export default function BuyerDashboard({
 
               <section className="fd-panel">
                 <div className="fd-panel__head">
-                  <h2 className="fd-panel__title">My Orders ({orders.length})</h2>
+                  <h2 className="fd-panel__title">My Orders ({metrics.totalOrders})</h2>
                 </div>
 
                 {orders.length === 0 ? (
@@ -856,16 +875,62 @@ export default function BuyerDashboard({
                                 </span>
                               </td>
                               <td>
-                                <span className="badge badge-green">{ord.deliveryStatus}</span>
+                                <span
+                                  className={`badge ${
+                                    ord.cancellationStatus === 'Pending Farmer Verification'
+                                      ? 'badge-gold'
+                                      : ord.deliveryStatus === 'Cancelled'
+                                        ? 'badge-cream'
+                                        : 'badge-green'
+                                  }`}
+                                >
+                                  {ord.cancellationStatus === 'Pending Farmer Verification'
+                                    ? 'Cancel Pending Farmer Verification'
+                                    : ord.deliveryStatus}
+                                </span>
+                                {ord.cancellationStatus === 'Rejected' && (
+                                  <div style={{ fontSize: '0.72rem', color: 'var(--ink-500)', marginTop: 2 }}>
+                                    Cancellation declined by Farmer
+                                  </div>
+                                )}
                               </td>
                               <td>
-                                <button
-                                  type="button"
-                                  className="btn btn-primary btn-sm"
-                                  onClick={() => setTrackingOrderId(ord.id)}
-                                >
-                                  Track Order
-                                </button>
+                                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    onClick={() => setTrackingOrderId(ord.id)}
+                                  >
+                                    Track Order
+                                  </button>
+                                  {onCancelOrder &&
+                                    ord.deliveryStatus !== 'Delivered' &&
+                                    ord.deliveryStatus !== 'Cancelled' &&
+                                    ord.cancellationStatus !== 'Pending Farmer Verification' && (
+                                      <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        style={{
+                                          color: 'var(--danger-600)',
+                                          borderColor: '#fecaca',
+                                          background: '#fef2f2',
+                                        }}
+                                        onClick={() =>
+                                          setCancelDialog({
+                                            title: 'Cancel Order',
+                                            message: `Request cancellation for order ${ord.id} (${ord.productsSummary})? Once the Farmer verifies the cancellation, the ordered quantity will be restored to product stock.`,
+                                            confirmLabel: 'Request Cancellation',
+                                            destructive: true,
+                                            onConfirm: () =>
+                                              onCancelOrder(ord.id, 'Customer requested cancellation'),
+                                          })
+                                        }
+                                      >
+                                        <XCircle size={14} />
+                                        Cancel Order
+                                      </button>
+                                    )}
+                                </div>
                               </td>
                             </tr>
                           );
@@ -919,41 +984,6 @@ export default function BuyerDashboard({
                       </article>
                     );
                   })}
-                </div>
-              )}
-            </section>
-          )}
-
-          {/* ================= PRE-HARVEST BOOKINGS TAB ================= */}
-          {activeTab === 'pre-harvest' && (
-            <section className="fd-panel">
-              <div className="fd-panel__head">
-                <h2 className="fd-panel__title">Pre-Harvest Bookings ({preBookings.length})</h2>
-              </div>
-              {preBookings.length === 0 ? (
-                <p style={{ margin: 0, color: 'var(--ink-600)' }}>No pre-harvest bookings made yet.</p>
-              ) : (
-                <div className="price-table-wrap" style={{ boxShadow: 'none' }}>
-                  <table className="price-table">
-                    <thead>
-                      <tr>
-                        <th>Crop</th>
-                        <th>Quantity</th>
-                        <th>Delivery Location</th>
-                        <th>Status</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {preBookings.map((pb) => (
-                        <tr key={pb.id}>
-                          <td style={{ fontWeight: 700 }}>{pb.crop}</td>
-                          <td className="tabular-nums">{pb.quantity} {pb.unit}</td>
-                          <td>{pb.location}</td>
-                          <td><span className="badge badge-green">{pb.status}</span></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
                 </div>
               )}
             </section>
@@ -1165,6 +1195,7 @@ export default function BuyerDashboard({
               </form>
             </section>
           )}
+      <ConfirmDialog dialog={cancelDialog} onClose={() => setCancelDialog(null)} />
     </DashboardLayout>
   );
 }

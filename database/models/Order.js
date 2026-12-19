@@ -87,6 +87,24 @@ const orderSchema = new mongoose.Schema(
       type: [trackingEventSchema],
       default: [],
     },
+    cancellationStatus: {
+      type: String,
+      enum: ['None', 'Pending Farmer Verification', 'Approved', 'Rejected'],
+      default: 'None',
+    },
+    cancellationReason: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    cancellationRequestedAt: {
+      type: Date,
+      default: null,
+    },
+    cancellationVerifiedAt: {
+      type: Date,
+      default: null,
+    },
     stockRestored: {
       type: Boolean,
       default: false,

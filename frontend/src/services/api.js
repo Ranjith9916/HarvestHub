@@ -99,6 +99,10 @@ export const api = {
       request('/orders', { method: 'POST', body: JSON.stringify(payload) }),
     simulatePayment: (id, payload) =>
       request(`/orders/${id}/payment`, { method: 'POST', body: JSON.stringify(payload) }),
+    requestCancel: (id, payload = {}) =>
+      request(`/orders/${id}/cancel`, { method: 'POST', body: JSON.stringify(payload) }),
+    verifyCancel: (id, payload) =>
+      request(`/orders/${id}/cancel-verify`, { method: 'PATCH', body: JSON.stringify(payload) }),
     updateStatus: (id, payload) =>
       request(`/orders/${id}/status`, { method: 'PATCH', body: JSON.stringify(payload) }),
   },
@@ -204,10 +208,21 @@ export const api = {
   },
 
   marketPrices: {
-    list: () => request('/market-prices'),
+    list: (params = {}) => {
+      const qs = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') qs.set(k, String(v));
+      });
+      const query = qs.toString();
+      return request(`/market-prices${query ? `?${query}` : ''}`);
+    },
     create: (payload) =>
       request('/market-prices', { method: 'POST', body: JSON.stringify(payload) }),
+    syncMarketPrices: (payload = {}) =>
+      request('/market-prices/sync', { method: 'POST', body: JSON.stringify(payload) }),
   },
 };
+
+export const syncMarketPrices = api.marketPrices.syncMarketPrices;
 
 export default api;

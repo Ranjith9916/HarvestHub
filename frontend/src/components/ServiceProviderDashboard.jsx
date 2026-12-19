@@ -43,6 +43,7 @@ export default function ServiceProviderDashboard({
   providerProfile,
   onSaveProfile,
   onBackToMarketplace,
+  onGoHome,
 }) {
   const [activeTab, setActiveTab] = useState('overview');
   const [confirmDialog, setConfirmDialog] = useState(null);
@@ -188,6 +189,7 @@ export default function ServiceProviderDashboard({
       }
       backLabel="Services Directory"
       onBack={onBackToMarketplace}
+      onHome={onGoHome || onBackToMarketplace}
     >
           {/* ================= OVERVIEW TAB ================= */}
           {activeTab === 'overview' && (

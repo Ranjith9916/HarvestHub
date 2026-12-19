@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const { mongoose } = require('../../database/config/db');
 
 const healthRoutes = require('./routes/healthRoutes');
 const authRoutes = require('./routes/authRoutes');
@@ -62,6 +63,16 @@ app.use(express.urlencoded({ extended: true, limit: '15mb' }));
 
 app.use('/api/v1', apiLimiter);
 app.use('/api/v1/health', healthRoutes);
+app.use('/api/v1', (req, res, next) => {
+  if (mongoose.connection.readyState !== 1) {
+    return res.status(503).json({
+      ok: false,
+      message:
+        'Database is currently disconnected. Please whitelist your IP in MongoDB Atlas Network Access or check MONGODB_URI.',
+    });
+  }
+  return next();
+});
 app.use('/api/v1/auth', authLimiter, authRoutes);
 app.use('/api/v1/products', productRoutes);
 app.use('/api/v1/orders', orderRoutes);
